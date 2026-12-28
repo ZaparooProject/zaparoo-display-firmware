@@ -177,6 +177,14 @@ longer does; `idle_rotate` is gone with it. Both are protocol-visible changes,
 but neither needs a version bump: `SETTINGS` enumerates keys rather than hosts
 assuming them, and no host in the pairing reads or writes either one.
 
+`rotation` defaults to 0 in a stock build. A board that is always mounted the
+other way up can be built to come up at 180 instead, with
+`CONFIG_ZD_DEFAULT_ROTATION_180` under "Zaparoo display" in `menuconfig`, so it
+is the right way up from its first boot with no host involved. That only changes
+the fallback: a value already stored in NVS wins over it, so flashing a new
+default onto a board whose rotation has been set before needs an
+`idf.py erase-flash` or a fresh `SET rotation` to take effect.
+
 `rotation` takes only 0 and 180; any other value answers `ERR bad-value`. The
 device has one landscape layout, so 90 and 270 would need a UI it does not have
 rather than a transform. It applies immediately and survives a power cycle,

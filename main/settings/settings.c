@@ -7,10 +7,21 @@
 
 #include "esp_log.h"
 #include "nvs.h"
+#include "sdkconfig.h"
 #include "ui/state.h"
 #include "ui/theme.h"
 
 static const char *TAG = "settings";
+
+// The orientation a board comes up in before anything has configured it,
+// resolved here rather than in theme.h because theme.h is also compiled for the
+// host render tests, which have no sdkconfig.h. ZD_ROTATION_DEFAULT stays the
+// value behind the build option so the two cannot drift.
+#if CONFIG_ZD_DEFAULT_ROTATION_180
+#define ROTATION_FALLBACK 180
+#else
+#define ROTATION_FALLBACK ZD_ROTATION_DEFAULT
+#endif
 
 // NVS keys are capped at 15 characters, which every name below fits. They are
 // also the wire names, so renaming one is a protocol change as well as a
@@ -46,7 +57,7 @@ static const setting_spec_t SPECS[ZD_SETTING_COUNT] = {
     // Degrees, and only the two the UI has a layout for. A step of 180 is what
     // rejects 90 and 270; if a portrait layout ever lands this becomes
     // {0, 270, 90}. See ui/canvas.h.
-    [ZD_SETTING_ROTATION]    = {"rotation",     0, 180, 180, ZD_ROTATION_DEFAULT},
+    [ZD_SETTING_ROTATION]    = {"rotation",     0, 180, 180, ROTATION_FALLBACK},
 };
 // clang-format on
 

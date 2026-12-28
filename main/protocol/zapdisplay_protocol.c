@@ -53,6 +53,15 @@ enum {
     // Give up on a host that announced payload bytes and then stopped sending.
     // Without this the protocol loop blocks until the device is power cycled.
     STREAM_READ_TIMEOUT_US = 5 * 1000 * 1000,
+
+    // How long a command line split by the console's RX boundary has to
+    // complete. The pieces of a real command are one host write arriving back
+    // to back, so this only has to cover scheduling jitter. It is deliberately
+    // far shorter than STREAM_READ_TIMEOUT_US, which read_line used to borrow:
+    // five seconds is long enough for unrelated bytes already in the RX path to
+    // still be sitting there when the host sends its first real command, and
+    // read_line then concatenates the two.
+    LINE_CONTINUATION_TIMEOUT_US = 500 * 1000,
 };
 
 static zapdisplay_state_t s_pending_state;
@@ -1305,6 +1314,23 @@ static void discard_rest_of_line(void)
     }
 }
 
+// drain_stdin discards whatever is already in the RX path, without answering
+// any of it.
+//
+// The log and the line protocol share one USB-Serial-JTAG endpoint, so bytes
+// present before the loop starts predate the first command and are not one.
+// Dropping them here rather than letting the continuation timeout expire on
+// them matters because that path answers ERR, and an ERR the host did not ask
+// for desynchronises the session it is about to open.
+static void drain_stdin(void)
+{
+    char scratch[128];
+
+    while (fgets(scratch, sizeof(scratch), stdin) != NULL) {
+        // Discarded: nothing that arrived before the loop is addressed to it.
+    }
+}
+
 typedef enum {
     LINE_NONE,
     LINE_READY,
@@ -1324,6 +1350,15 @@ typedef enum {
 // Returns LINE_NONE when nothing is waiting at all, so the caller's READY
 // heartbeat keeps running, but once a partial line has arrived it waits for the
 // rest rather than acting on a fragment.
+//
+// That wait is bounded by LINE_CONTINUATION_TIMEOUT_US rather than the payload
+// timeout. A fragment only ever continues immediately, so a long window buys
+// nothing and costs correctness: bytes in the RX path that are not a command --
+// console residue at boot is the case seen in practice -- would otherwise still
+// be held as a partial when the host sends its first real command, and the two
+// arrive at handle_line glued together. A valid HELLO answered with
+// ERR unknown-command fails host discovery outright, because docs/protocol.md
+// has hosts treat ERR as a terminal response.
 static line_status_t read_line(char *line, size_t size)
 {
     size_t used = 0;
@@ -1338,7 +1373,7 @@ static line_status_t read_line(char *line, size_t size)
             if (used >= size - 1) {
                 return LINE_TOO_LONG;
             }
-            deadline_us = esp_timer_get_time() + STREAM_READ_TIMEOUT_US;
+            deadline_us = esp_timer_get_time() + LINE_CONTINUATION_TIMEOUT_US;
             continue;
         }
         if (used == 0) {
@@ -1414,6 +1449,9 @@ void zapdisplay_protocol_run(void)
     zd_input_init();
     zd_button_init();
     reset_pending_state();
+    // After the line endings are set, so nothing is left half-translated, and
+    // before the first read, so boot chatter is never mistaken for a command.
+    drain_stdin();
     ESP_LOGI(TAG, "Protocol loop started");
 
     while (true) {

@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 The Zaparoo Project Contributors.
+
+menu "Zaparoo display"
+
+choice ZD_DEFAULT_ROTATION
+    prompt "Default display orientation"
+    default ZD_DEFAULT_ROTATION_0
+    help
+      Orientation the device comes up in before any host has configured it.
+
+      This is the fallback behind the `rotation` setting, not a replacement for
+      it: a value already stored in NVS wins, and a host can still change the
+      orientation at runtime with SET rotation. It exists so a board mounted the
+      other way up in a case is the right way up from its very first boot,
+      including when no host ever connects.
+
+      Only 0 and 180 are offered, because the device has one landscape layout.
+
+config ZD_DEFAULT_ROTATION_0
+    bool "0 degrees (panel's own orientation)"
+
+config ZD_DEFAULT_ROTATION_180
+    bool "180 degrees (board mounted the other way up)"
+
+endchoice
+
+endmenu
