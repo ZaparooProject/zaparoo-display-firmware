@@ -43,9 +43,13 @@ esptool --chip esp32s3 --port /dev/ttyACM0 --baud 460800 \
     0x20000 zaparoo_display_firmware.bin
 ```
 
-A board already running this firmware does not reset into download mode on its
-own. Hold BOOT while plugging the cable in, or hold BOOT and tap RESET, then
-release BOOT and run the command. Unplug and replug it afterwards.
+A board already running this firmware has to be told to enter download mode first:
+
+```sh
+python tools/zapdisplay_bootloader.py
+```
+
+If it does not respond to that, hold BOOT while plugging the cable in.
 
 On Linux the serial device is owned by the `dialout` group; add yourself with
 `sudo usermod -aG dialout "$USER"` and log back in. On macOS the board appears
