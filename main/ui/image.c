@@ -86,9 +86,10 @@ static uint16_t pixel_at(const zd_image_t *image, int x, int y)
 
 uint16_t zd_image_sample(const zd_image_t *image, const zd_crop_t *crop, int x, int y, int width, int height)
 {
-    // Sample at pixel centres, so a copy at the original size is exact.
-    const int32_t fx = crop->x + (int32_t)((int64_t)crop->width * (2 * x + 1) / (2 * width)) - 128;
-    const int32_t fy = crop->y + (int32_t)((int64_t)crop->height * (2 * y + 1) / (2 * height)) - 128;
+    // Sample at pixel centres, so a copy at the original size is exact. The largest
+    // artwork across the whole screen is 512 * 256 * 1920, which still fits 32 bits.
+    const int32_t fx = crop->x + crop->width * (2 * x + 1) / (2 * width) - 128;
+    const int32_t fy = crop->y + crop->height * (2 * y + 1) / (2 * height) - 128;
     const int ix = fx >> 8;
     const int iy = fy >> 8;
     const int ax = fx & 0xFF;

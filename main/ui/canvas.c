@@ -541,41 +541,71 @@ void zd_canvas_blit_scaled(zd_canvas_t *canvas, int x, int y, int width, int hei
     }
 }
 
+// backdrop_step finds where a pixel falls between the centres of a line of cells:
+// the cell before it, and how far past that one it is in 256ths.
+static int backdrop_step(int at, int length, int cells, int *past)
+{
+    int place = (2 * at + 1) * cells * 128 / length - 128;
+
+    if (place < 0) {
+        place = 0;
+    }
+    if (place > (cells - 1) * 256 - 1) {
+        place = (cells - 1) * 256 - 1;
+    }
+    *past = place & 0xFF;
+    return place >> 8;
+}
+
 void zd_canvas_draw_backdrop(zd_canvas_t *canvas, int x, int y, int width, int height, const zd_image_t *image,
                              int level)
 {
     // Averaging the artwork down to a handful of cells and stretching those back
     // out is the blur. It costs one pass over a grid of samples however large the
-    // area is.
-    enum { COLS = 12, ROWS = 5, SAMPLES = 8 };
-    uint16_t cells[COLS * ROWS];
+    // area is. Stretching covers the whole screen, so it settles each column first
+    // and only blends once per pixel, and goes column by column because that is
+    // the order the panel's memory runs in.
+    enum { COLS = 12, ROWS = 5, SAMPLES = 8, CHANNELS = 3, RANGE = 15 };
+    int32_t cells[ROWS][COLS][CHANNELS];
     const zd_crop_t crop = zd_image_fill_crop(image, width, height);
-    const zd_image_t wash = {cells, COLS, ROWS};
-    const zd_crop_t whole = zd_image_whole(&wash);
 
     for (int row = 0; row < ROWS; ++row) {
         for (int col = 0; col < COLS; ++col) {
-            int red = 0;
-            int green = 0;
-            int blue = 0;
+            int sum[CHANNELS] = {0};
 
             for (int i = 0; i < SAMPLES * SAMPLES; ++i) {
                 const uint16_t color = zd_image_sample(image, &crop, col * SAMPLES + i % SAMPLES,
                                                        row * SAMPLES + i / SAMPLES, COLS * SAMPLES, ROWS * SAMPLES);
-                red += (color >> 11) & 0x1F;
-                green += (color >> 5) & 0x3F;
-                blue += color & 0x1F;
+                sum[0] += (color >> 11) & 0x1F;
+                sum[1] += (color >> 5) & 0x3F;
+                sum[2] += color & 0x1F;
             }
-            red /= SAMPLES * SAMPLES;
-            green /= SAMPLES * SAMPLES;
-            blue /= SAMPLES * SAMPLES;
-            cells[row * COLS + col] = (uint16_t)(red << 11 | green << 5 | blue);
+            for (int c = 0; c < CHANNELS; ++c) {
+                // Dimmed here, once per cell, and kept in 256ths of a shade.
+                cells[row][col][c] = sum[c] * 256 / (SAMPLES * SAMPLES) * level / RANGE;
+            }
         }
     }
+
     for (int col = 0; col < width; ++col) {
+        int across;
+        const int left = backdrop_step(col, width, COLS, &across);
+        int32_t line[ROWS][CHANNELS];
+
+        for (int row = 0; row < ROWS; ++row) {
+            for (int c = 0; c < CHANNELS; ++c) {
+                line[row][c] = cells[row][left][c] * 256 + (cells[row][left + 1][c] - cells[row][left][c]) * across;
+            }
+        }
         for (int row = 0; row < height; ++row) {
-            zd_canvas_set_pixel(canvas, x + col, y + row,
-                                zd_color_dim(zd_image_sample(&wash, &whole, col, row, width, height), level));
+            int down;
+            const int above = backdrop_step(row, height, ROWS, &down);
+            int shade[CHANNELS];
+
+            for (int c = 0; c < CHANNELS; ++c) {
+                shade[c] = (line[above][c] + (line[above + 1][c] - line[above][c]) / 256 * down) >> 16;
+            }
+            zd_canvas_set_pixel(canvas, x + col, y + row, (uint16_t)(shade[0] << 11 | shade[1] << 5 | shade[2]));
         }
     }
 }
