@@ -22,7 +22,6 @@
 #include "tinyusb_console.h"
 #include "tinyusb_default_config.h"
 #include "tusb.h"
-#include "vfs_tinyusb.h"
 
 static const char *TAG = "usb";
 
@@ -87,6 +86,12 @@ static const uint8_t s_configuration[] = {
 // ask for. Setting a port up takes it a few milliseconds.
 #define HOST_SETTLE_US (250 * 1000)
 
+// The most one read takes. More than the library's buffer holds, so never the limit.
+#define READ_MAX_BYTES 32768
+
+// The task to wake when something arrives.
+static _Atomic(TaskHandle_t) s_display_reader;
+
 static atomic_bool s_host_open;
 static atomic_uint s_host_session;
 static _Atomic int64_t s_host_opened_us;
@@ -126,6 +131,54 @@ static int log_to_host(const char *format, va_list args)
     return zd_usb_host_listening() ? vprintf(format, args) : 0;
 }
 
+static void on_display_receive(int port, cdcacm_event_t *event)
+{
+    const TaskHandle_t reader = atomic_load(&s_display_reader);
+
+    (void)port;
+    (void)event;
+    if (reader != NULL) {
+        xTaskNotifyGive(reader);
+    }
+}
+
+size_t zd_usb_read(void *buffer, size_t size)
+{
+    // The library counts in 16 bits. A read of nothing still matters: it is what asks
+    // the host for more once there is room.
+    return tud_cdc_n_read(TINYUSB_CDC_ACM_0, buffer, size < READ_MAX_BYTES ? size : READ_MAX_BYTES);
+}
+
+char *zd_usb_gets(char *buffer, size_t size)
+{
+    size_t used = 0;
+
+    while (used + 1 < size) {
+        const int32_t c = tud_cdc_n_read_char(TINYUSB_CDC_ACM_0);
+        if (c < 0) {
+            break;
+        }
+        if (c == '\0') {
+            continue; // Never part of a command, and would hide what follows it.
+        }
+        buffer[used++] = (char)c;
+        if (c == '\n') {
+            break;
+        }
+    }
+    buffer[used] = '\0';
+    return used > 0 ? buffer : NULL;
+}
+
+void zd_usb_wait_readable(unsigned milliseconds)
+{
+    atomic_store(&s_display_reader, xTaskGetCurrentTaskHandle());
+    // Checked after registering, so data arriving in between is not slept through.
+    if (tud_cdc_n_available(TINYUSB_CDC_ACM_0) == 0) {
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(milliseconds));
+    }
+}
+
 static esp_err_t init_serial_number(void)
 {
     uint8_t mac[6];
@@ -161,15 +214,13 @@ esp_err_t zd_usb_ports_init(void)
 
     const tinyusb_config_cdcacm_t display = {
         .cdc_port = TINYUSB_CDC_ACM_0,
+        .callback_rx = on_display_receive,
         .callback_line_state_changed = on_display_line_state,
     };
     ESP_RETURN_ON_ERROR(tinyusb_cdcacm_init(&display), TAG, "display port failed");
     ESP_RETURN_ON_ERROR(zd_reader_bridge_init(TINYUSB_CDC_ACM_1), TAG, "reader port failed");
     ESP_RETURN_ON_ERROR(tinyusb_console_init(TINYUSB_CDC_ACM_0), TAG, "console failed");
 
-    // Raw asset payloads share this stream with command lines, so received bytes
-    // must arrive exactly as sent.
-    esp_vfs_tusb_cdc_set_rx_line_endings(ESP_LINE_ENDINGS_LF);
     esp_log_set_vprintf(log_to_host);
     return ESP_OK;
 }
