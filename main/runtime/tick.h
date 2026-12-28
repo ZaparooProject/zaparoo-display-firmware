@@ -74,8 +74,9 @@ uint32_t zd_tick_silent_seconds(void);
 // on -- the press that wakes a screen should not also do something.
 bool zd_tick_wake(void);
 
-// Blanks the panel, or restores it if already blank. Held until something else
-// wakes it, which is what a deliberate "turn the screen off" has to mean.
+// Blanks the panel, or restores it if already blank. Held until zd_tick_wake or a
+// restart, whatever the host shows in the meantime: that is what a deliberate "turn
+// the screen off" has to mean. It is never saved, so power always brings it back.
 void zd_tick_toggle_blank(void);
 
 // Re-applies the current level at whatever brightness the settings now hold.
