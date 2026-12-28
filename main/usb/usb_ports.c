@@ -4,11 +4,19 @@
 #include "usb/usb_ports.h"
 #include "usb/reader_bridge.h"
 
+#include <stdarg.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 
 #include "esp_check.h"
+#include "esp_log.h"
 #include "esp_mac.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "soc/rtc_cntl_reg.h"
 #include "tinyusb.h"
 #include "tinyusb_cdc_acm.h"
 #include "tinyusb_console.h"
@@ -75,14 +83,47 @@ static const uint8_t s_configuration[] = {
                        0x80 | EP_READER_DATA, DATA_PACKET_SIZE),
 };
 
-// on_display_line_state drops output nobody was there to read. With no host the
-// transmit buffer fills with READY heartbeats, and a host opening the port would
-// otherwise start its session by reading a backlog.
+// How long a host gets between opening the port and hearing anything it did not
+// ask for. Setting a port up takes it a few milliseconds.
+#define HOST_SETTLE_US (250 * 1000)
+
+static atomic_bool s_host_open;
+static atomic_uint s_host_session;
+static _Atomic int64_t s_host_opened_us;
+
+// on_display_line_state starts each host with a clean port, in both directions:
+// whatever was left over belonged to the one before. It runs as the host opens the
+// port, ahead of anything the host can send.
 static void on_display_line_state(int port, cdcacm_event_t *event)
 {
-    if (event->line_state_changed_data.dtr) {
-        tud_cdc_n_write_clear((uint8_t)port);
+    const bool open = event->line_state_changed_data.dtr;
+
+    if (open == atomic_load(&s_host_open)) {
+        return;
     }
+    if (open) {
+        tud_cdc_n_write_clear((uint8_t)port);
+        tud_cdc_n_read_flush((uint8_t)port);
+        atomic_store(&s_host_opened_us, esp_timer_get_time());
+        atomic_fetch_add(&s_host_session, 1);
+    }
+    atomic_store(&s_host_open, open);
+}
+
+bool zd_usb_host_listening(void)
+{
+    return atomic_load(&s_host_open) && esp_timer_get_time() - atomic_load(&s_host_opened_us) > HOST_SETTLE_US;
+}
+
+unsigned zd_usb_host_session(void)
+{
+    return atomic_load(&s_host_session);
+}
+
+// The log shares the display port, so it is unprompted output like any other.
+static int log_to_host(const char *format, va_list args)
+{
+    return zd_usb_host_listening() ? vprintf(format, args) : 0;
 }
 
 static esp_err_t init_serial_number(void)
@@ -92,6 +133,18 @@ static esp_err_t init_serial_number(void)
     ESP_RETURN_ON_ERROR(esp_efuse_mac_get_default(mac), TAG, "read MAC failed");
     snprintf(s_serial, sizeof(s_serial), "%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
     return ESP_OK;
+}
+
+void zd_usb_restart_to_bootloader(void)
+{
+    // Leave the bus long enough for the host to notice, then hand the connector
+    // back to the chip's own peripheral. Both flags live in the RTC domain, which
+    // a software restart does not clear.
+    tud_disconnect();
+    vTaskDelay(pdMS_TO_TICKS(200));
+    REG_CLR_BIT(RTC_CNTL_USB_CONF_REG, RTC_CNTL_SW_HW_USB_PHY_SEL | RTC_CNTL_SW_USB_PHY_SEL);
+    REG_WRITE(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);
+    esp_restart();
 }
 
 esp_err_t zd_usb_ports_init(void)
@@ -115,5 +168,6 @@ esp_err_t zd_usb_ports_init(void)
     // Raw asset payloads share this stream with command lines, so received bytes
     // must arrive exactly as sent.
     esp_vfs_tusb_cdc_set_rx_line_endings(ESP_LINE_ENDINGS_LF);
+    esp_log_set_vprintf(log_to_host);
     return ESP_OK;
 }

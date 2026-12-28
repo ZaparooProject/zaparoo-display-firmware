@@ -80,7 +80,9 @@ The live daemon talks to Zaparoo Core over plaintext WebSocket JSON-RPC when API
 
 ## Commands
 
-The device prints READY periodically until `QUIET` is received:
+While a host has the port open, the device prints READY periodically until `QUIET`
+is received. It sends nothing at all with the port closed, or for the first quarter
+second after it opens:
 
 ```text
 READY zapdisplay/1 fw=0.1.0 display=hd458002c40_320x960
@@ -95,7 +97,12 @@ PING
 READY?
 QUIET
 VERBOSE
+BOOTLOADER
 ```
+
+`BOOTLOADER` answers `OK`, then restarts the device into the chip's download mode,
+ready for a flashing tool. Both serial ports go away, and it stays there until it
+is flashed or unplugged.
 
 Session mode:
 

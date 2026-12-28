@@ -360,7 +360,7 @@ static void send_info(void)
     const zd_display_profile_t *profile = zd_display_get_profile();
 
     printf("INFO %s fw=%s display=%s visible=%ux%u transport=cdc "
-           "features=scenes,assets-b64,assets-raw,quiet,settings,views,meta,toast,clock,input\n",
+           "features=scenes,assets-b64,assets-raw,quiet,settings,views,meta,toast,clock,input,bootloader\n",
            ZAPDISPLAY_PROTOCOL, firmware_version(), profile->name, profile->timing.visible_width,
            profile->timing.visible_height);
     fflush(stdout);
@@ -849,6 +849,10 @@ static void flush_events(void)
 {
     char text[64];
 
+    if (!zd_usb_host_listening()) {
+        s_event_count = 0;
+        return;
+    }
     for (uint8_t i = 0; i < s_event_count; i++) {
         zd_input_format(&s_event_queue[i], text, sizeof(text));
         printf("EVENT %s\n", text);
@@ -1183,6 +1187,10 @@ static void handle_line(const char *line)
     } else if (strcmp(line, "VERBOSE") == 0) {
         s_quiet_mode = false;
         ok();
+    } else if (strcmp(line, "BOOTLOADER") == 0) {
+        ok();
+        vTaskDelay(pdMS_TO_TICKS(100)); // Let the reply reach the host first.
+        zd_usb_restart_to_bootloader();
     } else if (strcmp(line, "CLEAR") == 0) {
         reset_pending_state();
         ok();
@@ -1363,8 +1371,14 @@ static line_status_t read_line(char *line, size_t size)
 {
     size_t used = 0;
     int64_t deadline_us = 0;
+    unsigned session = zd_usb_host_session();
 
     while (true) {
+        if (session != zd_usb_host_session()) {
+            // The fragment held so far came from a host that has since gone.
+            session = zd_usb_host_session();
+            used = 0;
+        }
         if (fgets(line + used, (int)(size - used), stdin) != NULL) {
             used += strlen(line + used);
             if (used > 0 && line[used - 1] == '\n') {
@@ -1449,7 +1463,7 @@ void zapdisplay_protocol_run(void)
     ESP_LOGI(TAG, "Protocol loop started");
 
     while (true) {
-        if (!s_quiet_mode) {
+        if (!s_quiet_mode && zd_usb_host_listening()) {
             send_ready();
         }
 
