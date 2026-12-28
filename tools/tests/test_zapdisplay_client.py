@@ -413,7 +413,7 @@ def test_metadata_and_view_commands_are_framed(client: ZapDisplayClient) -> None
     client.set_developer("Nintendo EAD")
     client.set_genre("Platformer")
     client.set_players("1")
-    client.set_view("meta")
+    client.set_view("system")
     client.set_elapsed(4980)
     client.set_elapsed(None)
     client.set_time(1_700_000_000, 36000)
@@ -423,7 +423,7 @@ def test_metadata_and_view_commands_are_framed(client: ZapDisplayClient) -> None
         "DEVELOPER Nintendo EAD",
         "GENRE Platformer",
         "PLAYERS 1",
-        "VIEW meta",
+        "VIEW system",
         "ELAPSED 4980",
         "ELAPSED",
         "TIME 1700000000 36000",
