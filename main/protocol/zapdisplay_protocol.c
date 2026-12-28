@@ -89,6 +89,11 @@ typedef struct {
     uint16_t *pixels;
 } recent_t;
 static recent_t s_recent[ZD_RECENT_MAX];
+
+// What TODAY said and when it said it. The host sends the total once, so the device
+// counts on from there for as long as the game runs.
+static uint32_t s_today_seconds;
+static int64_t s_today_received_us;
 static bool s_quiet_mode;
 // Device-to-host event lines are off until a host asks for them. Every existing
 // host parses responses by prefix and treats any unexpected line as noise, so
@@ -809,6 +814,10 @@ static void refresh_derived_fields(void)
     const char *toast = zd_session_toast();
 
     s_pending_state.has_elapsed = zd_session_elapsed(&s_pending_state.elapsed_seconds);
+    if (s_pending_state.has_today) {
+        s_pending_state.today_seconds =
+            s_today_seconds + (uint32_t)((esp_timer_get_time() - s_today_received_us) / 1000000);
+    }
     s_pending_state.clock_minutes = zd_session_clock_minutes();
     s_pending_state.idle_elements = (uint8_t)zd_settings_get(ZD_SETTING_IDLE_SCREENS);
     strlcpy(s_pending_state.last_title, s_last_title, sizeof(s_pending_state.last_title));
@@ -845,6 +854,7 @@ static void content_snapshot(zapdisplay_state_t *out, const zapdisplay_state_t *
     memcpy(out, in, sizeof(*out));
     out->elapsed_seconds = 0;
     out->has_elapsed = false;
+    out->today_seconds = 0;
     out->clock_minutes = -1;
     out->progress_phase = 0;
     out->has_toast = false;
@@ -1325,7 +1335,8 @@ static void handle_line(const char *line)
         s_pending_state.has_play_count = parse_u32(line + 7, &s_pending_state.play_count);
         s_pending_state.has_play_count ? ok() : err("bad-value");
     } else if (strncmp(line, "TODAY ", 6) == 0) {
-        s_pending_state.has_today = parse_u32(line + 6, &s_pending_state.today_seconds);
+        s_pending_state.has_today = parse_u32(line + 6, &s_today_seconds);
+        s_today_received_us = esp_timer_get_time();
         s_pending_state.has_today ? ok() : err("bad-value");
     } else if (strncmp(line, "VIEW ", 5) == 0) {
         zapdisplay_view_t view;

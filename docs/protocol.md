@@ -146,7 +146,7 @@ TODAY 7800
 ```
 
 `PLAYED` is how many times this title has been played and `TODAY` is seconds played
-today, across everything.
+today, across everything, including the running session. The device counts on from it.
 
 The playing scene has five layouts, all drawn from the same fields and the same one
 cover, so changing between them never needs the host:
