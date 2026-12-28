@@ -67,6 +67,9 @@ enum {
 
     // Longest sleep between looks at an empty payload window. New data ends it early.
     PAYLOAD_WAIT_MS = 20,
+
+    // How often the panel's own work is done and the button is looked at.
+    TICK_PERIOD_MS = 20,
 };
 
 static zapdisplay_state_t s_pending_state;
@@ -1484,6 +1487,7 @@ void zapdisplay_protocol_run(void)
     // before the first read, so boot chatter is never mistaken for a command.
     drain_input();
     ESP_LOGI(TAG, "Protocol loop started");
+    TickType_t last_tick = xTaskGetTickCount();
 
     while (true) {
         if (!s_quiet_mode && zd_usb_host_listening()) {
@@ -1495,8 +1499,14 @@ void zapdisplay_protocol_run(void)
             const line_status_t status = read_line(line, sizeof(line));
 
             if (status == LINE_NONE) {
-                service_tick();
-                vTaskDelay(pdMS_TO_TICKS(20));
+                // The next command ends the wait early, because a host sends a scene as
+                // a couple of dozen commands and waits for each. The tick keeps its
+                // own pace: the button is debounced by counting its samples.
+                if (xTaskGetTickCount() - last_tick >= pdMS_TO_TICKS(TICK_PERIOD_MS)) {
+                    last_tick = xTaskGetTickCount();
+                    service_tick();
+                }
+                zd_usb_wait_readable(TICK_PERIOD_MS);
                 continue;
             }
             if (status == LINE_TOO_LONG) {
