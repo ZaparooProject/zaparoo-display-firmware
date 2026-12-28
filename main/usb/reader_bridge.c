@@ -28,7 +28,7 @@ enum {
     TASK_STACK_BYTES = 3072,
     // Above the main task, which spends half a second at a time drawing a frame.
     // A PN532 host times out waiting for an acknowledgement long before that.
-    TASK_PRIORITY = 6,
+    TASK_PRIORITY = ZD_USB_TASK_PRIORITY - 1,
     UART_POLL_MS = 10,
     // How long a host that has stopped reading can hold up the reader's output
     // before it is dropped. Holding it longer would only deliver a stale reply.
@@ -137,10 +137,11 @@ esp_err_t zd_reader_bridge_init(int port)
     // With no reader wired the input floats, and would otherwise read as noise.
     ESP_RETURN_ON_ERROR(gpio_pullup_en(pins->rx), TAG, "UART pull-up failed");
 
-    ESP_RETURN_ON_FALSE(
-        xTaskCreate(to_reader_task, "to_reader", TASK_STACK_BYTES, NULL, TASK_PRIORITY, &s_to_reader_task) == pdPASS,
-        ESP_ERR_NO_MEM, TAG, "task failed");
-    ESP_RETURN_ON_FALSE(xTaskCreate(to_host_task, "to_host", TASK_STACK_BYTES, NULL, TASK_PRIORITY, NULL) == pdPASS,
+    ESP_RETURN_ON_FALSE(xTaskCreatePinnedToCore(to_reader_task, "to_reader", TASK_STACK_BYTES, NULL, TASK_PRIORITY,
+                                                &s_to_reader_task, ZD_USB_CORE) == pdPASS,
+                        ESP_ERR_NO_MEM, TAG, "task failed");
+    ESP_RETURN_ON_FALSE(xTaskCreatePinnedToCore(to_host_task, "to_host", TASK_STACK_BYTES, NULL, TASK_PRIORITY, NULL,
+                                                ZD_USB_CORE) == pdPASS,
                         ESP_ERR_NO_MEM, TAG, "task failed");
 
     const tinyusb_config_cdcacm_t config = {
