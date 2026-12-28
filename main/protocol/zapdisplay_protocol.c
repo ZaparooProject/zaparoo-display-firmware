@@ -13,6 +13,7 @@
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_rom_crc.h"
 #include "esp_timer.h"
 #include "input/button.h"
 #include "input/input.h"
@@ -66,6 +67,9 @@ enum {
     LINE_CONTINUATION_TIMEOUT_US = 500 * 1000,
 
     LAYOUT_TOAST_SECONDS = 3,
+
+    // Longest sleep between looks at an empty payload window. New data ends it early.
+    PAYLOAD_WAIT_MS = 20,
 };
 
 static zapdisplay_state_t s_pending_state;
@@ -240,14 +244,7 @@ static bool parse_hex_u32(const char *text, uint32_t *value)
 
 static uint32_t crc32_update(uint32_t crc, const uint8_t *data, size_t length)
 {
-    crc = ~crc;
-    for (size_t i = 0; i < length; ++i) {
-        crc ^= data[i];
-        for (int bit = 0; bit < 8; ++bit) {
-            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
-        }
-    }
-    return ~crc;
+    return esp_rom_crc32_le(crc, data, length);
 }
 
 static bool base64_value(char c, uint8_t *value)
@@ -327,12 +324,12 @@ static bool read_exact(void *buffer, size_t length)
     int64_t deadline_us = esp_timer_get_time() + STREAM_READ_TIMEOUT_US;
 
     while (remaining > 0) {
-        const size_t got = fread(cursor, 1, remaining, stdin);
+        const size_t got = zd_usb_read(cursor, remaining);
         if (got == 0) {
             if (esp_timer_get_time() > deadline_us) {
                 return false;
             }
-            vTaskDelay(pdMS_TO_TICKS(1));
+            zd_usb_wait_readable(PAYLOAD_WAIT_MS);
             continue;
         }
         cursor += got;
@@ -415,13 +412,13 @@ static void handle_benchmark(uint32_t expected_bytes)
     int64_t deadline_us = start_us + STREAM_READ_TIMEOUT_US;
     while (remaining > 0) {
         const size_t wanted = remaining < sizeof(buffer) ? remaining : sizeof(buffer);
-        const size_t got = fread(buffer, 1, wanted, stdin);
+        const size_t got = zd_usb_read(buffer, wanted);
         if (got == 0) {
             if (esp_timer_get_time() > deadline_us) {
                 err("timeout");
                 return;
             }
-            vTaskDelay(pdMS_TO_TICKS(1));
+            zd_usb_wait_readable(PAYLOAD_WAIT_MS);
             continue;
         }
         for (size_t i = 0; i < got; ++i) {
@@ -1427,7 +1424,7 @@ static void discard_rest_of_line(void)
     const int64_t deadline_us = esp_timer_get_time() + STREAM_READ_TIMEOUT_US;
 
     while (esp_timer_get_time() < deadline_us) {
-        if (fgets(scratch, sizeof(scratch), stdin) == NULL) {
+        if (zd_usb_gets(scratch, sizeof(scratch)) == NULL) {
             vTaskDelay(pdMS_TO_TICKS(1));
             continue;
         }
@@ -1437,7 +1434,7 @@ static void discard_rest_of_line(void)
     }
 }
 
-// drain_stdin discards whatever is already in the RX path, without answering
+// drain_input discards whatever is already in the RX path, without answering
 // any of it.
 //
 // The log and the line protocol share one USB-Serial-JTAG endpoint, so bytes
@@ -1445,11 +1442,11 @@ static void discard_rest_of_line(void)
 // Dropping them here rather than letting the continuation timeout expire on
 // them matters because that path answers ERR, and an ERR the host did not ask
 // for desynchronises the session it is about to open.
-static void drain_stdin(void)
+static void drain_input(void)
 {
     char scratch[128];
 
-    while (fgets(scratch, sizeof(scratch), stdin) != NULL) {
+    while (zd_usb_gets(scratch, sizeof(scratch)) != NULL) {
         // Discarded: nothing that arrived before the loop is addressed to it.
     }
 }
@@ -1463,7 +1460,7 @@ typedef enum {
 
 // read_line assembles exactly one command line.
 //
-// The console returns short reads at its RX buffer boundary, so one fgets is not
+// A read returns whatever has arrived, so one zd_usb_gets is not
 // one line: a command longer than that boundary arrives in pieces. Acting on a
 // piece would truncate the command and answer the remainder with
 // ERR unknown-command, leaving a spare response for the host to trip over. Any
@@ -1494,7 +1491,7 @@ static line_status_t read_line(char *line, size_t size)
             session = zd_usb_host_session();
             used = 0;
         }
-        if (fgets(line + used, (int)(size - used), stdin) != NULL) {
+        if (zd_usb_gets(line + used, size - used) != NULL) {
             used += strlen(line + used);
             if (used > 0 && line[used - 1] == '\n') {
                 return LINE_READY;
@@ -1574,7 +1571,7 @@ void zapdisplay_protocol_run(void)
     ESP_ERROR_CHECK(zd_usb_ports_init());
     // After the line endings are set, so nothing is left half-translated, and
     // before the first read, so boot chatter is never mistaken for a command.
-    drain_stdin();
+    drain_input();
     ESP_LOGI(TAG, "Protocol loop started");
 
     while (true) {
