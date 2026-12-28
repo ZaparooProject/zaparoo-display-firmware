@@ -58,8 +58,13 @@ typedef struct {
 // Named for the type ladder shared with the Zaparoo app. The sizes differ
 // because this panel is a 960x320 bar at 221 PPI rather than a 16:9 screen, and
 // only the rungs scenes actually use are baked. See tools/generate_font.py.
+extern const zd_font_t zd_font_display; // headline over artwork, bold
 extern const zd_font_t zd_font_hero;    // selected title
 extern const zd_font_t zd_font_title;   // detail title
 extern const zd_font_t zd_font_section; // section and status
 extern const zd_font_t zd_font_body;    // body and control
 extern const zd_font_t zd_font_caption; // secondary
+
+// The pixel face, on its own 8x8 grid. Never set at this size: draw it scaled, with
+// zd_canvas_draw_pixel_text.
+extern const zd_font_t zd_font_pixel;

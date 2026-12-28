@@ -54,7 +54,7 @@ _HELLO_OK = "OK zapdisplay/1"
 # mistaken for a response.
 _UNSOLICITED_PREFIXES = ("READY ", "EVENT ")
 
-VIEWS = ("art", "detail", "meta")
+VIEWS = ("label", "scoreboard", "system", "marquee", "handheld")
 SCENES = ("idle", "launching", "playing", "error")
 INPUT_SOURCES = ("button", "encoder", "touch")
 INPUT_ACTIONS = ("down", "up", "click", "double", "long", "delta", "tap")
@@ -286,6 +286,21 @@ class ZapDisplayClient:
 
     def set_players(self, text: str) -> None:
         self.command(f"PLAYERS {sanitize_field(text, name='players', max_length=15)}", expect="OK")
+
+    def set_player(self, name: str) -> None:
+        self.command("PLAYER " + sanitize_field(name, name="player", max_length=23), expect="OK")
+
+    def set_play_count(self, count: int) -> None:
+        self.command(f"PLAYED {count}", expect="OK")
+
+    def set_today(self, seconds: int) -> None:
+        self.command(f"TODAY {seconds}", expect="OK")
+
+    def add_recent(self, asset_id: str, data: bytes, width: int, height: int) -> None:
+        """Send a cover for the attract screen only. The newest goes last."""
+
+        self.upload_rgb565_cover(asset_id, data, width, height)
+        self.command(f"ASSET_USE recent {asset_id} {width} {height} rgb565", expect="OK")
 
     def set_view(self, view: str) -> None:
         if view not in VIEWS:

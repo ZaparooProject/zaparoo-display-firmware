@@ -48,9 +48,9 @@ static const setting_spec_t SPECS[ZD_SETTING_COUNT] = {
     [ZD_SETTING_DIM_AFTER]   = {"dim_after",   0, 86400, 0, ZD_IDLE_DIM_AFTER_S_DEFAULT},
     [ZD_SETTING_BLANK_AFTER] = {"blank_after", 0, 86400, 0, ZD_IDLE_BLANK_AFTER_S_DEFAULT},
     [ZD_SETTING_HOST_ABSENT_AFTER] = {"host_absent", 0, 86400, 0, ZD_HOST_ABSENT_AFTER_S_DEFAULT},
-    // Which playing view the device starts in and returns to on CLEAR. Indexes
-    // zapdisplay_view_t.
-    [ZD_SETTING_VIEW]        = {"view",         0, ZAPDISPLAY_VIEW_COUNT - 1, 0, ZAPDISPLAY_VIEW_DETAIL},
+    // The playing layout, by index into zapdisplay_view_t. Follows the key as well as
+    // the host, so the device comes back on the layout it was left in.
+    [ZD_SETTING_VIEW]        = {"view",         0, ZAPDISPLAY_VIEW_COUNT - 1, 0, ZAPDISPLAY_VIEW_LABEL},
     // Bitmask over zapdisplay_idle_screen_t: bit 0 the mark, bit 1 the clock,
     // bit 2 last played. 0 leaves idle as the mark alone.
     [ZD_SETTING_IDLE_SCREENS] = {"idle_screens", 0, (1u << ZAPDISPLAY_IDLE_COUNT) - 1, 0, ZD_IDLE_SCREENS_DEFAULT},
@@ -58,6 +58,9 @@ static const setting_spec_t SPECS[ZD_SETTING_COUNT] = {
     // rejects 90 and 270; if a portrait layout ever lands this becomes
     // {0, 270, 90}. See ui/canvas.h.
     [ZD_SETTING_ROTATION]    = {"rotation",     0, 180, 180, ROTATION_FALLBACK},
+    // Bitmask over zapdisplay_view_t of the layouts the key steps through. 0 means
+    // every one, since a key that did nothing would read as broken.
+    [ZD_SETTING_VIEWS]       = {"views",        0, (1u << ZAPDISPLAY_VIEW_COUNT) - 1, 0, (1u << ZAPDISPLAY_VIEW_COUNT) - 1},
 };
 // clang-format on
 

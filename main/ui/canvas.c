@@ -480,7 +480,145 @@ int zd_canvas_draw_section_header(zd_canvas_t *canvas, int x, int label_baseline
     return rule_y + rule_height;
 }
 
+int zd_canvas_pixel_text_width(const char *utf8, int scale)
+{
+    return zd_canvas_text_width(&zd_font_pixel, utf8) * scale;
+}
+
+void zd_canvas_draw_pixel_text_shaded(zd_canvas_t *canvas, int x, int cap_top_y, int scale, const char *utf8,
+                                      uint16_t top_color, uint16_t bottom_color)
+{
+    const zd_font_t *font = &zd_font_pixel;
+
+    while (*utf8 != '\0') {
+        const zd_glyph_t *glyph = font_glyph(font, utf8_next(&utf8));
+        const size_t stride = ((size_t)glyph->width + 1) / 2;
+        const uint8_t *rows = font->bitmap + glyph->offset;
+
+        for (int row = 0; row < glyph->height; ++row) {
+            const int line = font->ascent - glyph->bearing_y + row;
+            const uint16_t color = zd_color_mix(top_color, bottom_color, line, ZD_PIXEL_CAP - 1);
+            const uint8_t *packed = rows + (size_t)row * stride;
+            int run = 0;
+
+            // Lit pixels are drawn a run at a time: a scaled glyph is mostly
+            // solid bars, and one wide fill is far cheaper than several squares.
+            for (int col = 0; col <= glyph->width; ++col) {
+                const bool lit =
+                    col < glyph->width && ((col & 1) == 0 ? packed[col / 2] >> 4 : packed[col / 2] & 0x0F) != 0;
+                if (lit) {
+                    run++;
+                    continue;
+                }
+                zd_canvas_fill_rect(canvas, x + (glyph->bearing_x + col - run) * scale, cap_top_y + line * scale,
+                                    run * scale, scale, color);
+                run = 0;
+            }
+        }
+        x += glyph->advance * scale;
+    }
+}
+
+void zd_canvas_draw_pixel_text(zd_canvas_t *canvas, int x, int cap_top_y, int scale, const char *utf8, uint16_t color)
+{
+    zd_canvas_draw_pixel_text_shaded(canvas, x, cap_top_y, scale, utf8, color, color);
+}
+
 // -- Images -----------------------------------------------------------------
+
+void zd_canvas_blit_scaled(zd_canvas_t *canvas, int x, int y, int width, int height, const zd_image_t *image, int level)
+{
+    const zd_crop_t crop = zd_image_fill_crop(image, width, height);
+
+    for (int col = 0; col < width; ++col) {
+        if (x + col < 0 || x + col >= canvas->logical_width) {
+            continue;
+        }
+        for (int row = 0; row < height; ++row) {
+            zd_canvas_set_pixel(canvas, x + col, y + row,
+                                zd_color_dim(zd_image_sample(image, &crop, col, row, width, height), level));
+        }
+    }
+}
+
+void zd_canvas_draw_backdrop(zd_canvas_t *canvas, int x, int y, int width, int height, const zd_image_t *image,
+                             int level)
+{
+    // Averaging the artwork down to a handful of cells and stretching those back
+    // out is the blur. It costs one pass over a grid of samples however large the
+    // area is.
+    enum { COLS = 12, ROWS = 5, SAMPLES = 8 };
+    uint16_t cells[COLS * ROWS];
+    const zd_crop_t crop = zd_image_fill_crop(image, width, height);
+    const zd_image_t wash = {cells, COLS, ROWS};
+    const zd_crop_t whole = zd_image_whole(&wash);
+
+    for (int row = 0; row < ROWS; ++row) {
+        for (int col = 0; col < COLS; ++col) {
+            int red = 0;
+            int green = 0;
+            int blue = 0;
+
+            for (int i = 0; i < SAMPLES * SAMPLES; ++i) {
+                const uint16_t color = zd_image_sample(image, &crop, col * SAMPLES + i % SAMPLES,
+                                                       row * SAMPLES + i / SAMPLES, COLS * SAMPLES, ROWS * SAMPLES);
+                red += (color >> 11) & 0x1F;
+                green += (color >> 5) & 0x3F;
+                blue += color & 0x1F;
+            }
+            red /= SAMPLES * SAMPLES;
+            green /= SAMPLES * SAMPLES;
+            blue /= SAMPLES * SAMPLES;
+            cells[row * COLS + col] = (uint16_t)(red << 11 | green << 5 | blue);
+        }
+    }
+    for (int col = 0; col < width; ++col) {
+        for (int row = 0; row < height; ++row) {
+            zd_canvas_set_pixel(canvas, x + col, y + row,
+                                zd_color_dim(zd_image_sample(&wash, &whole, col, row, width, height), level));
+        }
+    }
+}
+
+static int luma_of(uint16_t color)
+{
+    return (77 * (((color >> 11) & 0x1F) << 3) + 150 * (((color >> 5) & 0x3F) << 2) + 29 * ((color & 0x1F) << 3)) >> 8;
+}
+
+void zd_canvas_blit_shades(zd_canvas_t *canvas, int x, int y, int columns, int rows, int cell, const zd_image_t *image,
+                           const uint16_t shades[4])
+{
+    static const uint8_t THRESHOLDS[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+    const zd_crop_t crop = zd_image_whole(image);
+    const int total = columns * rows;
+    int histogram[32] = {0};
+    int low = 0;
+    int high = 31;
+
+    for (int i = 0; i < total; ++i) {
+        histogram[luma_of(zd_image_sample(image, &crop, i % columns, i / columns, columns, rows)) >> 3]++;
+    }
+    // Ignore the darkest and lightest twentieth, so a black border or a white
+    // logo does not use up the range.
+    for (int seen = histogram[0]; seen < total / 20 && low < 31; seen += histogram[low]) {
+        low++;
+    }
+    for (int seen = histogram[31]; seen < total / 20 && high > 0; seen += histogram[high]) {
+        high--;
+    }
+    const int black = low << 3;
+    const int span = high > low ? (high - low) << 3 : 8;
+
+    for (int row = 0; row < rows; ++row) {
+        for (int col = 0; col < columns; ++col) {
+            int level = (luma_of(zd_image_sample(image, &crop, col, row, columns, rows)) - black) * 48 / span;
+
+            level = (level + THRESHOLDS[row & 3][col & 3]) / 16;
+            level = level < 0 ? 0 : (level > 3 ? 3 : level);
+            zd_canvas_fill_rect(canvas, x + col * cell, y + row * cell, cell, cell, shades[level]);
+        }
+    }
+}
 
 void zd_canvas_blit_rgb565_round(zd_canvas_t *canvas, int x, int y, const uint16_t *pixels, int width, int height,
                                  int radius)

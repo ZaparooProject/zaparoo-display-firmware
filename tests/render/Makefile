@@ -11,6 +11,8 @@ MAIN := ../../main
 CFLAGS := -std=gnu17 -O1 -g -Wall -Wextra -Werror -I$(MAIN)
 SOURCES := render_test.c \
 	$(MAIN)/ui/canvas.c \
+	$(MAIN)/ui/image.c \
+	$(MAIN)/ui/layouts.c \
 	$(MAIN)/ui/scenes.c \
 	$(MAIN)/ui/generated_fonts.c \
 	$(MAIN)/ui/generated_logo.c

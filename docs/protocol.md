@@ -126,7 +126,7 @@ ACCENT #00C853
 SHOW
 ```
 
-Catalogue metadata, shown by the `meta` view. Fields the host leaves empty are
+Catalogue metadata. Fields the host leaves empty are
 skipped rather than drawn as a gap, because most systems fill only some of them:
 
 ```text
@@ -136,19 +136,37 @@ GENRE Platformer
 PLAYERS 1
 ```
 
-The playing scene has three views. They differ in how much text competes with
-the artwork, not in how large the artwork is - the panel's 320px height is the
-binding constraint, so even a full-canvas view could only grow a cover by about
-a tenth:
+What the scoreboard shows beside the session clock, when `INFO` lists `stats`. Each
+is left out until it is sent, and forgotten on `CLEAR` like the fields above:
 
 ```text
-VIEW art
-VIEW detail
-VIEW meta
+PLAYER Callan
+PLAYED 37
+TODAY 7800
 ```
 
-`VIEW` sets what is currently shown. The view the device starts in, and returns
-to on `CLEAR`, is the `view` setting.
+`PLAYED` is how many times this title has been played and `TODAY` is seconds played
+today, across everything.
+
+The playing scene has five layouts, all drawn from the same fields and the same one
+cover, so changing between them never needs the host:
+
+```text
+VIEW label
+VIEW scoreboard
+VIEW system
+VIEW marquee
+VIEW handheld
+```
+
+`label` is a cartridge sticker over a wash of the artwork's own colours, `system` takes
+its colour and backdrop from the console, `marquee` is the title alone, and `handheld`
+is four shades of green. Colours come from the artwork unless the host sends `ACCENT`.
+
+`VIEW` sets what is currently shown. The `view` setting is what the device starts in
+and returns to on `CLEAR`, and the key updates it, so a display comes back on the layout
+it was left in. Firmware that does not list `layouts` in `INFO` has three older ones,
+`art`, `detail` and `meta`; those names are still accepted and pick the closest match.
 
 `ACCENT` accepts any 24-bit colour including `#000000`; the device tracks
 whether an accent was set separately from its value.
@@ -201,8 +219,9 @@ by `OK`.
 | `dim_after` | 0-86400 | 300 | Seconds of no visible change before dimming. 0 disables. |
 | `blank_after` | 0-86400 | 1800 | Seconds before blanking. 0 disables. |
 | `host_absent` | 0-86400 | 600 | Seconds of host silence before falling back to idle. 0 disables. |
-| `view` | 0-2 | 1 | Starting playing view: art, detail, meta. |
-| `idle_screens` | 0-7 | 7 | Bitmask of the idle frame's parts: mark, clock, last played. 0 leaves the mark alone. |
+| `view` | 0-4 | 0 | Playing layout: label, scoreboard, system, marquee, handheld. Follows the key. |
+| `views` | 0-31 | 31 | Bitmask of the layouts the key steps through, in the same order. 0 means all. |
+| `idle_screens` | 0-7 | 7 | Bitmask of idle's parts: headline, clock, last played. 0 leaves the resting mark alone. |
 | `rotation` | 0 or 180 | 0 | Turns the UI for a display mounted the other way up. |
 
 `idle_screens` selects which parts of the idle frame may appear, not which of
@@ -396,6 +415,16 @@ limit. Measured on the reference board, a raw upload runs at about 47 KB/s, so
 the largest possible cover takes around 6 seconds and a portrait one around 2.5.
 Hosts should still send a cover once and re-select it with `ASSET_USE` rather
 than re-uploading on every scene change.
+
+A cover can also be sent for the attract screen alone, when `INFO` lists `recent`:
+
+```text
+ASSET_USE recent banjo-kazooie 394 288 rgb565
+```
+
+The device keeps a small copy of the last six, newest first, and adds each cover it
+shows playing by itself. A host only has to send them after a power cycle, oldest first.
+Any size within the cover bounds will do; they are drawn at 146x178.
 
 `ASSET_USE` commits the completed upload into a cover slot that the renderer
 owns. The committed cover survives `CLEAR` and survives a later upload, so a

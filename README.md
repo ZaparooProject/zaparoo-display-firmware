@@ -58,10 +58,14 @@ driver, because the ESP32-S3 presents a standard USB CDC interface.
 
 ## Controls
 
-The board's BOOT button cycles the playing screen between three layouts: artwork
-alone, artwork with title and status, and artwork with catalogue details. Hold it
-to blank the panel, and press again to wake it. A press that wakes a dimmed
-screen only wakes it, so nothing changes under your finger.
+The board's BOOT button steps through five layouts for a running game: a cartridge
+label, a scoreboard, one themed after the console, an arcade marquee and a green
+handheld screen. The display remembers the one you leave it on, and layouts you do not
+want can be turned off with the `views` setting. Hold the button to blank the panel, and
+press again to wake it. A press that wakes a dimmed screen only wakes it, so nothing
+changes under your finger.
+
+With nothing running it asks for a card, over the games you played last.
 
 What the button does is configurable, and a host can rebind it or take the events
 for itself. See [docs/protocol.md](docs/protocol.md).

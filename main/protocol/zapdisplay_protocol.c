@@ -19,6 +19,7 @@
 #include "freertos/task.h"
 #include "runtime/session.h"
 #include "runtime/tick.h"
+#include "ui/image.h"
 #include "ui/scenes.h"
 #include "settings/settings.h"
 #include "ui/state.h"
@@ -80,6 +81,14 @@ static cover_slot_t s_cover;
 // device holding artwork it can no longer name.
 static char s_last_title[64];
 static char s_last_system[48];
+
+// Small copies of the covers played so far, newest first, for the attract screen.
+// They are made here because the device holds only one full cover at a time.
+typedef struct {
+    char id[48];
+    uint16_t *pixels;
+} recent_t;
+static recent_t s_recent[ZD_RECENT_MAX];
 static bool s_quiet_mode;
 // Device-to-host event lines are off until a host asks for them. Every existing
 // host parses responses by prefix and treats any unexpected line as noise, so
@@ -360,7 +369,8 @@ static void send_info(void)
     const zd_display_profile_t *profile = zd_display_get_profile();
 
     printf("INFO %s fw=%s display=%s visible=%ux%u transport=cdc "
-           "features=scenes,assets-b64,assets-raw,quiet,settings,views,meta,toast,clock,input,bootloader\n",
+           "features=scenes,assets-b64,assets-raw,quiet,settings,views,meta,toast,clock,input,bootloader,layouts,stats,"
+           "recent\n",
            ZAPDISPLAY_PROTOCOL, firmware_version(), profile->name, profile->timing.visible_width,
            profile->timing.visible_height);
     fflush(stdout);
@@ -702,6 +712,33 @@ static void commit_cover(uint16_t width, uint16_t height)
     }
 }
 
+// remember_recent puts a cover at the front of the recent ones, or moves it there if
+// it is among them already.
+static void remember_recent(const char *id, const uint8_t *data, int width, int height)
+{
+    int slot = 0;
+
+    while (slot < ZD_RECENT_MAX - 1 && s_recent[slot].pixels != NULL && strcmp(s_recent[slot].id, id) != 0) {
+        slot++;
+    }
+
+    recent_t entry = s_recent[slot];
+    if (entry.pixels == NULL || strcmp(entry.id, id) != 0) {
+        const zd_image_t cover = {(const uint16_t *)data, width, height};
+
+        if (entry.pixels == NULL) {
+            entry.pixels = heap_caps_malloc(ZD_RECENT_W * ZD_RECENT_H * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+            if (entry.pixels == NULL) {
+                return; // The strip is decoration; the cover itself still shows.
+            }
+        }
+        strlcpy(entry.id, id, sizeof(entry.id));
+        zd_image_thumbnail(&cover, entry.pixels, ZD_RECENT_W, ZD_RECENT_H);
+    }
+    memmove(&s_recent[1], &s_recent[0], (size_t)slot * sizeof(s_recent[0]));
+    s_recent[0] = entry;
+}
+
 static void handle_asset_use(const char *args)
 {
     char role[16] = {0};
@@ -717,7 +754,8 @@ static void handle_asset_use(const char *args)
         err("bad-asset-use");
         return;
     }
-    if (strcmp(role, "cover") != 0 || strcmp(format, "rgb565") != 0) {
+    const bool recent = strcmp(role, "recent") == 0;
+    if ((!recent && strcmp(role, "cover") != 0) || strcmp(format, "rgb565") != 0) {
         err("bad-asset-use");
         return;
     }
@@ -730,7 +768,7 @@ static void handle_asset_use(const char *args)
 
     // Already committed. Re-selecting costs nothing, so a host that cleared the
     // scene or reconnected does not have to upload the same cover again.
-    if (s_cover.data != NULL && strcmp(id, s_cover.id) == 0) {
+    if (!recent && s_cover.data != NULL && strcmp(id, s_cover.id) == 0) {
         select_cover();
         ok();
         return;
@@ -746,6 +784,13 @@ static void handle_asset_use(const char *args)
     }
     if (s_asset.received_bytes != width * height * sizeof(uint16_t)) {
         err("bad-asset-size");
+        return;
+    }
+
+    if (recent) {
+        remember_recent(id, s_asset.data, (int)width, (int)height);
+        asset_reset();
+        ok();
         return;
     }
 
@@ -773,6 +818,11 @@ static void refresh_derived_fields(void)
     s_pending_state.last_cover_rgb565 = (const uint16_t *)s_cover.data;
     s_pending_state.last_cover_width = s_cover.width;
     s_pending_state.last_cover_height = s_cover.height;
+    s_pending_state.recent_count = 0;
+    for (int i = 0; i < ZD_RECENT_MAX; ++i) {
+        s_pending_state.recent[i] = s_recent[i].pixels;
+        s_pending_state.recent_count += s_recent[i].pixels != NULL;
+    }
     s_pending_state.progress_phase = zd_tick_progress_phase();
     s_pending_state.has_toast = toast != NULL;
     if (toast != NULL) {
@@ -893,6 +943,9 @@ static void remember_last_played(void)
     }
     strlcpy(s_last_title, s_pending_state.title, sizeof(s_last_title));
     strlcpy(s_last_system, s_pending_state.system, sizeof(s_last_system));
+    if (s_pending_state.cover_rgb565 != NULL) {
+        remember_recent(s_cover.id, s_cover.data, s_cover.width, s_cover.height);
+    }
 }
 
 static void handle_show(void)
@@ -926,6 +979,23 @@ static void reset_pending_state(void)
 // so one key covers the whole range.
 static const uint8_t BRIGHTNESS_STEPS[] = {100, 60, 30, 10};
 
+// step_view moves to the next layout the views setting leaves in, and keeps it, so the
+// device comes back on the layout a person chose rather than the one it shipped with.
+static void step_view(int direction)
+{
+    const uint32_t enabled = zd_settings_get(ZD_SETTING_VIEWS);
+    int view = s_pending_state.view;
+
+    for (int i = 0; i < ZAPDISPLAY_VIEW_COUNT; ++i) {
+        view = (view + direction + ZAPDISPLAY_VIEW_COUNT) % ZAPDISPLAY_VIEW_COUNT;
+        if (enabled == 0 || (enabled & (1u << view)) != 0) {
+            break;
+        }
+    }
+    s_pending_state.view = (zapdisplay_view_t)view;
+    zd_settings_set(ZD_SETTING_VIEW, (uint32_t)view);
+}
+
 // apply_binding carries out a display-local action. Anything the device cannot
 // act on itself returns false so the caller forwards it to the host instead.
 static bool apply_binding(zd_input_binding_t binding, bool *redraw)
@@ -937,12 +1007,11 @@ static bool apply_binding(zd_input_binding_t binding, bool *redraw)
         zd_tick_wake();
         return true;
     case ZD_BIND_VIEW_NEXT:
-        s_pending_state.view = (zapdisplay_view_t)((s_pending_state.view + 1) % ZAPDISPLAY_VIEW_COUNT);
+        step_view(1);
         *redraw = true;
         return true;
     case ZD_BIND_VIEW_PREV:
-        s_pending_state.view =
-            (zapdisplay_view_t)((s_pending_state.view + ZAPDISPLAY_VIEW_COUNT - 1) % ZAPDISPLAY_VIEW_COUNT);
+        step_view(-1);
         *redraw = true;
         return true;
     case ZD_BIND_BRIGHTNESS_CYCLE: {
@@ -1028,6 +1097,15 @@ static bool parse_view(const char *text, zapdisplay_view_t *view)
             return true;
         }
     }
+    // The names of the three layouts these replaced, for hosts written against them.
+    if (strcmp(text, "art") == 0 || strcmp(text, "detail") == 0) {
+        *view = ZAPDISPLAY_VIEW_LABEL;
+        return true;
+    }
+    if (strcmp(text, "meta") == 0) {
+        *view = ZAPDISPLAY_VIEW_SYSTEM;
+        return true;
+    }
     return false;
 }
 
@@ -1101,6 +1179,10 @@ static bool apply_setting_side_effects(zd_setting_t setting)
     if (setting == ZD_SETTING_BRIGHTNESS || setting == ZD_SETTING_DIM_LEVEL) {
         zd_tick_apply_brightness();
         return false;
+    }
+    if (setting == ZD_SETTING_VIEW) {
+        s_pending_state.view = (zapdisplay_view_t)zd_settings_get(setting);
+        return true;
     }
     if (setting == ZD_SETTING_ROTATION) {
         zd_hd458002c40_set_rotation(zd_settings_get(setting));
@@ -1236,6 +1318,15 @@ static void handle_line(const char *line)
     } else if (strncmp(line, "PLAYERS ", 8) == 0) {
         copy_text_field(s_pending_state.players, sizeof(s_pending_state.players), line + 8);
         ok();
+    } else if (strncmp(line, "PLAYER ", 7) == 0) {
+        copy_text_field(s_pending_state.player, sizeof(s_pending_state.player), line + 7);
+        ok();
+    } else if (strncmp(line, "PLAYED ", 7) == 0) {
+        s_pending_state.has_play_count = parse_u32(line + 7, &s_pending_state.play_count);
+        s_pending_state.has_play_count ? ok() : err("bad-value");
+    } else if (strncmp(line, "TODAY ", 6) == 0) {
+        s_pending_state.has_today = parse_u32(line + 6, &s_pending_state.today_seconds);
+        s_pending_state.has_today ? ok() : err("bad-value");
     } else if (strncmp(line, "VIEW ", 5) == 0) {
         zapdisplay_view_t view;
         if (parse_view(line + 5, &view)) {
