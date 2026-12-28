@@ -5,17 +5,43 @@ device renders locally.
 
 ## Transport
 
-The device uses the ESP32-S3's USB Serial/JTAG peripheral as its console, and
-appears as `/dev/ttyACM*` on Linux.
+The device is one USB plug with two CDC-ACM serial ports, which appear as
+`/dev/ttyACM*` on Linux. They share a vendor ID (`303a`), product ID and serial
+number, so the interface name is what tells them apart:
 
-This is the chip's native USB peripheral, not a TinyUSB CDC device, which has
-two consequences for host software. Output written as `\n` arrives as `\r\n`, so
-hosts must strip the carriage return. Input is line-ending translated: a `0x0D`
-byte sent by the host is rewritten to `0x0A` before the firmware sees it, which
-is why the firmware sets its receive line endings explicitly; see
-`ASSET_CHUNK_RAW` below. The device also enumerates with Espressif's stock
-`303a:1001` USB ID and no product string, so the `HELLO` handshake is the only
-reliable way to identify it.
+| Order | Interface name | Purpose |
+| --- | --- | --- |
+| First | `Zaparoo Display` | This protocol |
+| Second | `Zaparoo Reader Port` | The reader port, below |
+
+On Linux the name is in `/sys/class/tty/ttyACM<n>/device/interface`. Those names
+are part of this contract. Where a host cannot read them, the `HELLO` handshake
+is still the way to identify the display, and it is always the confirmation.
+
+Output written as `\n` arrives as `\r\n`, so hosts must strip the carriage return.
+Input is passed through unmodified, so binary payloads arrive intact; see
+`ASSET_CHUNK_RAW` below.
+
+For about a second after power-on, before the firmware takes the connector over,
+the chip's own USB Serial/JTAG peripheral enumerates as a single port with the ID
+`303a:1001`. It carries the boot log and answers nothing. That port then goes
+away and the two above replace it, so a host that failed to identify the first
+must be willing to try again. Firmware from before the reader port existed keeps
+that single port and speaks this protocol on it.
+
+### The reader port
+
+The second port is a transparent bridge to the UART on the board's header, meant
+for an NFC reader such as a PN532 in HSU mode. The firmware does not interpret
+the bytes, so a host drives the reader exactly as it would through a USB serial
+adapter. It never carries this protocol, and a display with nothing wired there
+still has the port.
+
+The bridge starts at 115200 baud, 8N1, and follows the rate the host sets between
+1200 and 921600. Other line settings are ignored. Output from the reader is
+dropped while no host has the port open, meaning while DTR is low.
+
+See [hardware.md](hardware.md) for the wiring.
 
 ## Model
 
@@ -30,7 +56,8 @@ lines rather than another upload.
 
 Host software should never assume the first serial port is the display. Use a handshake:
 
-1. Enumerate `/dev/ttyACM*`, then `/dev/ttyUSB*` as fallback.
+1. Enumerate `/dev/ttyACM*`, then `/dev/ttyUSB*` as fallback, leaving out any
+   port whose interface name is `Zaparoo Reader Port`.
 2. Open each candidate at 115200 baud.
 3. Drain boot/log text briefly.
 4. Send `HELLO zapdisplay/1`.
@@ -415,6 +442,9 @@ actually mark an LCD, which is a session frame left at full brightness because
 the host died and nothing noticed.
 
 ## USB transfer measurements
+
+These were taken on the single-port firmware, over the ESP32-S3's USB Serial/JTAG
+peripheral. They have not been repeated since the display moved to TinyUSB.
 
 Raw console throughput, measured with `BENCH_BEGIN` on the reference board over
 the ESP32-S3 USB Serial/JTAG console. This is what the link can carry, before

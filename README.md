@@ -43,8 +43,9 @@ esptool --chip esp32s3 --port /dev/ttyACM0 --baud 460800 \
     0x20000 zaparoo_display_firmware.bin
 ```
 
-The board normally resets into download mode on its own. If it does not, hold
-BOOT, tap RESET, then release BOOT before running the command.
+A board already running this firmware does not reset into download mode on its
+own. Hold BOOT while plugging the cable in, or hold BOOT and tap RESET, then
+release BOOT and run the command. Unplug and replug it afterwards.
 
 On Linux the serial device is owned by the `dialout` group; add yourself with
 `sudo usermod -aG dialout "$USER"` and log back in. On macOS the board appears
@@ -60,6 +61,12 @@ screen only wakes it, so nothing changes under your finger.
 
 What the button does is configurable, and a host can rebind it or take the events
 for itself. See [docs/protocol.md](docs/protocol.md).
+
+## Adding an NFC reader
+
+A PN532 module can be wired to the board and share its USB cable. It appears to
+the host as a serial reader of its own, next to the display. See
+[docs/hardware.md](docs/hardware.md).
 
 ## Using it with Zaparoo Core
 

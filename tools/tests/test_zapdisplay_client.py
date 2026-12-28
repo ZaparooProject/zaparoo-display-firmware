@@ -18,6 +18,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import zapdisplay_client
 from zapdisplay_client import (
     COVER_MAX_HEIGHT,
     COVER_MAX_WIDTH,
@@ -473,3 +474,22 @@ def test_settings_listing_terminates_on_ok(client: ZapDisplayClient) -> None:
 def test_state_is_parsed_into_fields(client: ZapDisplayClient) -> None:
     assert client.state()["view"] == "detail"
     assert client.state()["panel"] == "full"
+
+
+def test_reader_port_is_not_a_display_candidate(tmp_path, monkeypatch):
+    # Both ports belong to one USB device. A handshake sent to the second would
+    # go straight into whatever NFC reader is wired to the board.
+    names = {"ttyACM0": "Zaparoo Display\n", "ttyACM1": "Zaparoo Reader Port\n", "ttyACM2": None}
+    for name, interface in names.items():
+        device = tmp_path.joinpath(name, "device")
+        device.mkdir(parents=True)
+        if interface is not None:
+            device.joinpath("interface").write_text(interface)
+    monkeypatch.setattr(zapdisplay_client, "SYS_TTY", tmp_path)
+    monkeypatch.setattr(
+        zapdisplay_client.glob,
+        "glob",
+        lambda pattern: [f"/dev/{name}" for name in reversed(names)] if "ACM" in pattern else [],
+    )
+
+    assert zapdisplay_client.find_candidate_ports() == ["/dev/ttyACM0", "/dev/ttyACM2"]

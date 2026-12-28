@@ -17,12 +17,12 @@
 #include "input/input.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "driver/usb_serial_jtag_vfs.h"
 #include "runtime/session.h"
 #include "runtime/tick.h"
 #include "ui/scenes.h"
 #include "settings/settings.h"
 #include "ui/state.h"
+#include "usb/usb_ports.h"
 
 static const char *TAG = "zapdisplay.protocol";
 
@@ -1439,16 +1439,10 @@ void zapdisplay_protocol_run(void)
     // buffers: this all runs on the main task.
     static char line[520];
 
-    // The console VFS translates received CR into LF by default, which silently
-    // rewrites any 0x0D inside a binary payload -- the reason raw transfers
-    // failed their checksum before and everything had to go through base64.
-    // Passing bytes through unmodified makes ASSET_CHUNK_RAW possible; the line
-    // protocol is unaffected because strip_line_endings already tolerates CR.
-    usb_serial_jtag_vfs_set_rx_line_endings(ESP_LINE_ENDINGS_LF);
-
     zd_input_init();
     zd_button_init();
     reset_pending_state();
+    ESP_ERROR_CHECK(zd_usb_ports_init());
     // After the line endings are set, so nothing is left half-translated, and
     // before the first read, so boot chatter is never mistaken for a command.
     drain_stdin();

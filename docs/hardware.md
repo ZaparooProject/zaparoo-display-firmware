@@ -115,6 +115,27 @@ Because `LCD_RST` is behind the expander, the ST7701S is not reset by the
 firmware and relies on power-on reset. This has proven reliable on the reference
 board.
 
+## NFC reader
+
+An NFC reader can share the display's USB cable. Wire it to the header, on the
+edge opposite the 40-pin connector, and the host sees it as a second serial port;
+see [protocol.md](protocol.md). The firmware's own console is on USB, so these
+pins are free.
+
+| Board pin | GPIO | PN532 pin |
+| --- | --- | --- |
+| `3V3` | - | `VCC` |
+| `G` | - | `GND` |
+| `TX` | GPIO43 | `RXD` (shared with `SCL`) |
+| `RX` | GPIO44 | `TXD` (shared with `SDA`) |
+
+Set the PN532 to HSU, which is how most modules ship. The chip's ROM prints a few
+lines on `TX` at power-on, which a PN532 ignores.
+
+The reader draws its current from the board's 3.3 V regulator, alongside the
+ESP32-S3 and the panel logic. Check it with the backlight at full brightness
+before relying on it.
+
 ## Buttons
 
 The board fits two keys: BOOT on GPIO0 and RESET on `CHIP_PU`. Only BOOT is

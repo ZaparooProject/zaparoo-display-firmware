@@ -12,6 +12,7 @@ import re
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
 
 import serial
 
@@ -92,12 +93,27 @@ class DiscoveryResult:
     info: str
 
 
+# The second port of a display leads to its NFC reader rather than to this
+# protocol, so it must not be sent a handshake. See docs/protocol.md.
+READER_PORT_INTERFACE = "Zaparoo Reader Port"
+SYS_TTY = Path("/sys/class/tty")
+
+
+def usb_interface_name(port: str) -> str:
+    """Return the USB interface name behind a serial port, or an empty string."""
+
+    try:
+        return (SYS_TTY / Path(port).name / "device" / "interface").read_text().strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
 def find_candidate_ports() -> list[str]:
     """Return deterministic serial candidates, preferring USB CDC ACM ports."""
 
     acm = sorted(glob.glob("/dev/ttyACM*"))
     usb = sorted(glob.glob("/dev/ttyUSB*"))
-    return acm + [port for port in usb if port not in acm]
+    return [port for port in acm + usb if usb_interface_name(port) != READER_PORT_INTERFACE]
 
 
 def _is_control_char(char: str) -> bool:

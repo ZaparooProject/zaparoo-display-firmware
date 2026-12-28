@@ -13,6 +13,8 @@ idf_component_register(
         "ui/generated_fonts.c"
         "ui/generated_logo.c"
         "ui/scenes.c"
+        "usb/reader_bridge.c"
+        "usb/usb_ports.c"
     INCLUDE_DIRS "."
-    REQUIRES esp_app_format esp_driver_gpio esp_driver_ledc esp_driver_usb_serial_jtag esp_lcd esp_psram esp_timer nvs_flash spi_flash
+    REQUIRES esp_app_format esp_driver_gpio esp_driver_ledc esp_driver_uart esp_lcd esp_psram esp_timer espressif__esp_tinyusb nvs_flash spi_flash
 )
