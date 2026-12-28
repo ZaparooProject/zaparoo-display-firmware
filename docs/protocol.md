@@ -297,10 +297,11 @@ offset, rotating idle screens - is otherwise invisible to a host and untestable
 without watching the screen:
 
 ```text
-STATE scene=playing view=detail panel=full brightness=100 idle=12 silent=0 retention=2 idle_elements=7 elapsed=4980 clock=875 toast=0
+STATE scene=playing view=label panel=full brightness=100 idle=12 silent=0 retention=2 idle_elements=7 elapsed=4980 clock=875 toast=0 stack=4096
 ```
 
-`elapsed` is -1 when unset, `clock` is -1 when no host has set the time.
+`elapsed` is -1 when unset, `clock` is -1 when no host has set the time. `stack` is the least
+stack, in bytes, the drawing task has had free since it started.
 
 `ACCENT` overrides the accent role only. The device ships the Zaparoo palette
 and derives its own backgrounds, borders and text colours from it,
@@ -439,7 +440,7 @@ Responses:
 OK zapdisplay/1
 INFO zapdisplay/1 fw=0.1.0 display=hd458002c40 visible=320x960 transport=cdc features=scenes,assets-b64,assets-raw,quiet,settings,views,meta,toast,clock,input
 SETTING brightness 100
-STATE scene=idle view=detail panel=full brightness=100 idle=0 silent=0 retention=0 idle_elements=7 elapsed=-1 clock=-1 toast=0
+STATE scene=idle view=label panel=full brightness=100 idle=0 silent=0 retention=0 idle_elements=7 elapsed=-1 clock=-1 toast=0 stack=4096
 EVENT button 1 click
 PONG
 READY zapdisplay/1 fw=0.1.0 display=hd458002c40_320x960

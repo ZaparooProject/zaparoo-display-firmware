@@ -933,12 +933,12 @@ static void send_state(void)
     const bool has_elapsed = zd_session_elapsed(&elapsed);
 
     printf("STATE scene=%s view=%s panel=%s brightness=%u idle=%lu silent=%lu retention=%u idle_elements=%u "
-           "elapsed=%ld clock=%d toast=%d\n",
+           "elapsed=%ld clock=%d toast=%d stack=%u\n",
            zapdisplay_scene_name(s_pending_state.scene), zapdisplay_view_name(s_pending_state.view),
            zd_tick_panel_level_name(zd_tick_panel_level()), zd_board_backlight_get_percent(),
            (unsigned long)zd_tick_idle_seconds(), (unsigned long)zd_tick_silent_seconds(), zd_scenes_retention_phase(),
            (unsigned)zd_settings_get(ZD_SETTING_IDLE_SCREENS), has_elapsed ? (long)elapsed : -1L,
-           zd_session_clock_minutes(), zd_session_toast() != NULL ? 1 : 0);
+           zd_session_clock_minutes(), zd_session_toast() != NULL ? 1 : 0, (unsigned)uxTaskGetStackHighWaterMark(NULL));
     fflush(stdout);
 }
 
