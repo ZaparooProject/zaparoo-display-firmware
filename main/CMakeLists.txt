@@ -12,6 +12,7 @@ idf_component_register(
         "ui/canvas.c"
         "ui/generated_fonts.c"
         "ui/generated_logo.c"
+        "ui/jpeg.c"
         "ui/scenes.c"
         "usb/reader_bridge.c"
         "usb/usb_ports.c"

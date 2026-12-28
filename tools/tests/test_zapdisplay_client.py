@@ -493,3 +493,13 @@ def test_reader_port_is_not_a_display_candidate(tmp_path, monkeypatch):
     )
 
     assert zapdisplay_client.find_candidate_ports() == ["/dev/ttyACM0", "/dev/ttyACM2"]
+
+
+def test_jpeg_cover_is_sent_as_is(client: ZapDisplayClient) -> None:
+    data = b"\xff\xd8 not really a picture \xff\xd9"
+    client.upload_jpeg_cover("cover-1", data)
+    assert client.serial.commands[0] == f"ASSET_BEGIN cover-1 image/jpeg {len(data)} {binascii.crc32(data):08x}"
+    assert client.serial.commands[-1] == "ASSET_END cover-1"
+
+    with pytest.raises(ValueError):
+        client.upload_jpeg_cover("cover-1", b"")
