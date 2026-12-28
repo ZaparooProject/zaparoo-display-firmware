@@ -392,8 +392,8 @@ area and the detail column takes the width that is left. Artwork too wide for
 that is scaled down and centred rather than cropped.
 
 Bounds are 512x288, which is 294,912 bytes at RGB565 and also the asset size
-limit. Measured on the reference board, a raw upload runs at about 47 KB/s, so
-the largest possible cover takes around 6 seconds and a portrait one around 2.5.
+limit. Measured from a PC, a raw upload runs at about 370 KB/s, so the
+largest possible cover takes under a second. Older firmware managed 47 to 97 KB/s.
 Hosts should still send a cover once and re-select it with `ASSET_USE` rather
 than re-uploading on every scene change.
 
