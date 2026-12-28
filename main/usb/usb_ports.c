@@ -152,6 +152,8 @@ esp_err_t zd_usb_ports_init(void)
     ESP_RETURN_ON_ERROR(init_serial_number(), TAG, "serial number failed");
 
     tinyusb_config_t config = TINYUSB_DEFAULT_CONFIG();
+    config.task.priority = ZD_USB_TASK_PRIORITY;
+    config.task.xCoreID = ZD_USB_CORE;
     config.descriptor.string = s_strings;
     config.descriptor.string_count = STR_COUNT;
     config.descriptor.full_speed_config = s_configuration;
