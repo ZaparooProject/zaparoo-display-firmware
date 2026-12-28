@@ -62,7 +62,7 @@ The board's BOOT button steps through five layouts for a running game: a cartrid
 label, a scoreboard, one themed after the console, an arcade marquee and a green
 handheld screen. The display remembers the one you leave it on, and layouts you do not
 want can be turned off with the `views` setting. Hold the button to blank the panel, and
-press again to wake it. A press that wakes a dimmed screen only wakes it, so nothing
+press again to wake it. With no game running, a press names the layout the next one will use. A press that wakes a dimmed screen only wakes it, so nothing
 changes under your finger.
 
 With nothing running it asks for a card, over the games you played last.

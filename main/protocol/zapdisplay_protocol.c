@@ -3,6 +3,7 @@
 
 #include "protocol/zapdisplay_protocol.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -63,6 +64,8 @@ enum {
     // still be sitting there when the host sends its first real command, and
     // read_line then concatenates the two.
     LINE_CONTINUATION_TIMEOUT_US = 500 * 1000,
+
+    LAYOUT_TOAST_SECONDS = 3,
 };
 
 static zapdisplay_state_t s_pending_state;
@@ -1004,6 +1007,16 @@ static void step_view(int direction)
     }
     s_pending_state.view = (zapdisplay_view_t)view;
     zd_settings_set(ZD_SETTING_VIEW, (uint32_t)view);
+
+    // Only a game is drawn in a layout. Anywhere else the press would change nothing
+    // anyone could see, so say what it did.
+    if (s_pending_state.scene != ZAPDISPLAY_SCENE_PLAYING) {
+        char text[32];
+
+        snprintf(text, sizeof(text), "Layout: %s", zapdisplay_view_name(s_pending_state.view));
+        text[strlen("Layout: ")] = (char)toupper((unsigned char)text[strlen("Layout: ")]);
+        zd_session_set_toast(text, LAYOUT_TOAST_SECONDS);
+    }
 }
 
 // apply_binding carries out a display-local action. Anything the device cannot
