@@ -14,6 +14,7 @@ idf_component_register(
         "ui/generated_logo.c"
         "ui/image.c"
         "ui/layouts.c"
+        "ui/jpeg.c"
         "ui/scenes.c"
         "usb/reader_bridge.c"
         "usb/usb_ports.c"
@@ -23,5 +24,5 @@ idf_component_register(
 
 # Drawing a frame is the one thing here that is short of time. The rest keeps the
 # default optimization level, which is easier to debug.
-set_source_files_properties("ui/canvas.c" "ui/image.c" "ui/layouts.c" "ui/scenes.c" "display/hd458002c40.c"
+set_source_files_properties("ui/canvas.c" "ui/image.c" "ui/jpeg.c" "ui/layouts.c" "ui/scenes.c" "display/hd458002c40.c"
                             PROPERTIES COMPILE_OPTIONS "-O2")

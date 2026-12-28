@@ -22,6 +22,7 @@
 #include "runtime/session.h"
 #include "runtime/tick.h"
 #include "ui/image.h"
+#include "ui/jpeg.h"
 #include "ui/scenes.h"
 #include "settings/settings.h"
 #include "ui/state.h"
@@ -374,7 +375,8 @@ static void send_info(void)
     const zd_display_profile_t *profile = zd_display_get_profile();
 
     printf("INFO %s fw=%s display=%s visible=%ux%u transport=cdc "
-           "features=scenes,assets-b64,assets-raw,quiet,settings,views,meta,toast,clock,input,bootloader,layouts,stats,"
+           "features=scenes,assets-b64,assets-raw,assets-jpeg,quiet,settings,views,meta,toast,clock,input,bootloader,"
+           "layouts,stats,"
            "recent\n",
            ZAPDISPLAY_PROTOCOL, firmware_version(), profile->name, profile->timing.visible_width,
            profile->timing.visible_height);
@@ -656,6 +658,25 @@ static void handle_asset_chunk_raw(const char *args)
     step_launch_animation();
 }
 
+// unpack_asset turns a finished JPEG upload into the pixels everything after it works
+// with, so a cover is used the same way however it was sent.
+static bool unpack_asset(void)
+{
+    int width;
+    int height;
+    uint16_t *pixels =
+        zd_jpeg_decode(s_asset.data, s_asset.received_bytes, ZD_COVER_MAX_WIDTH, ZD_COVER_MAX_HEIGHT, &width, &height);
+
+    if (pixels == NULL) {
+        return false;
+    }
+    heap_caps_free(s_asset.data);
+    s_asset.data = (uint8_t *)pixels;
+    s_asset.received_bytes = (uint32_t)(width * height) * sizeof(uint16_t);
+    strlcpy(s_asset.mime, "image/rgb565", sizeof(s_asset.mime));
+    return true;
+}
+
 static void handle_asset_end(const char *id)
 {
     if (!s_asset.active) {
@@ -676,10 +697,16 @@ static void handle_asset_end(const char *id)
         return;
     }
 
+    const uint32_t sent_bytes = s_asset.received_bytes;
+    if (strcmp(s_asset.mime, "image/jpeg") == 0 && !unpack_asset()) {
+        err("bad-image");
+        asset_reset();
+        return;
+    }
+
     s_asset.active = false;
     s_asset.complete = true;
-    printf("OK ASSET %s bytes=%lu crc=%08lx\n", s_asset.id, (unsigned long)s_asset.received_bytes,
-           (unsigned long)s_asset.crc);
+    printf("OK ASSET %s bytes=%lu crc=%08lx\n", s_asset.id, (unsigned long)sent_bytes, (unsigned long)s_asset.crc);
     fflush(stdout);
 }
 

@@ -340,12 +340,26 @@ ASSET_CHUNK_RAW 1 32768
 ASSET_END test-cover
 ```
 
+A cover can be sent as a baseline JPEG, type `image/jpeg`, when `INFO` lists
+`assets-jpeg`. It is about a sixth of the size, which matters on a slow link: MiSTer's
+USB host sends the display about 70 KB/s. The device unpacks it at `ASSET_END`, and
+answers `ERR bad-image` if it cannot. From there it is used exactly like raw pixels, so
+`ASSET_USE` still says `rgb565` and gives the size of the picture:
+
+```text
+ASSET_BEGIN test-cover image/jpeg 31544 5a0c91be
+ASSET_CHUNK_RAW 0 31544
+<31544 payload bytes>
+ASSET_END test-cover
+ASSET_USE cover test-cover 394 288 rgb565
+```
+
 Base64 chunking is the fallback:
 
 Preferred chunk form is length-framed, so payload bytes are read directly instead of going through line buffering:
 
 ```text
-ASSET_BEGIN test-cover image/jpeg 4096 b1314226
+ASSET_BEGIN test-cover image/rgb565 4096 b1314226
 ASSET_CHUNK_DATA 0 1024
 <1024 base64 bytes>
 ASSET_CHUNK_DATA 1 1024
@@ -370,6 +384,7 @@ OK ASSET test-cover bytes=4096 crc=b1314226
 ERR crc
 ERR overflow
 ERR bad-base64
+ERR bad-image
 ERR bad-state
 ERR timeout
 ```
@@ -380,7 +395,7 @@ Current limits:
 - storage: PSRAM only
 - one upload in flight, plus one committed cover
 - chunk indexes must be sequential
-- CRC32 is over decoded bytes
+- CRC32 is over the bytes sent, before a JPEG is unpacked
 - base64 chunk buffer holds 1024 encoded bytes, which is 768 decoded
 - raw chunks have no size limit; the reference client sends 32 KB, past which
   throughput gains fall under 1%
@@ -438,7 +453,7 @@ Responses:
 
 ```text
 OK zapdisplay/1
-INFO zapdisplay/1 fw=0.1.0 display=hd458002c40 visible=320x960 transport=cdc features=scenes,assets-b64,assets-raw,quiet,settings,views,meta,toast,clock,input
+INFO zapdisplay/1 fw=0.1.0 display=hd458002c40 visible=320x960 transport=cdc features=scenes,assets-b64,assets-raw,assets-jpeg,quiet,settings,views,meta,toast,clock,input
 SETTING brightness 100
 STATE scene=idle view=label panel=full brightness=100 idle=0 silent=0 retention=0 idle_elements=7 elapsed=-1 clock=-1 toast=0 stack=4096
 EVENT button 1 click

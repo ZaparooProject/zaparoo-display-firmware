@@ -423,10 +423,18 @@ class ZapDisplayClient:
             raise ValueError(f"cover must fit within {COVER_MAX_WIDTH}x{COVER_MAX_HEIGHT}")
         if len(data) != width * height * 2:
             raise ValueError(f"cover must be exactly {width * height * 2} bytes for {width}x{height}")
+        self._upload(asset_id, "image/rgb565", data)
 
+    def upload_jpeg_cover(self, asset_id: str, data: bytes) -> None:
+        """Send a baseline JPEG, which the device unpacks. Needs the assets-jpeg feature."""
+        if not data or len(data) > COVER_MAX_WIDTH * COVER_MAX_HEIGHT * 2:
+            raise ValueError("bad JPEG size")
+        self._upload(validate_asset_id(asset_id), "image/jpeg", data)
+
+    def _upload(self, asset_id: str, mime: str, data: bytes) -> None:
         crc = binascii.crc32(data) & 0xFFFFFFFF
         self.command(
-            f"ASSET_BEGIN {asset_id} image/rgb565 {len(data)} {crc:08x}",
+            f"ASSET_BEGIN {asset_id} {mime} {len(data)} {crc:08x}",
             expect="OK ASSET_BEGIN",
         )
 
