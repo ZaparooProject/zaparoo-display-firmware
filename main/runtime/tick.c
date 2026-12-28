@@ -75,14 +75,9 @@ void zd_tick_init(void)
 
 void zd_tick_notify_activity(void)
 {
+    // A deliberate blank is left alone, even for a game launching: whoever turned the
+    // screen off is the one to turn it back on.
     s_last_activity_us = esp_timer_get_time();
-
-    // A deliberate blank survives the clock ticking, but not something actually
-    // happening. A game launching is worth lighting the panel for.
-    if (s_manual_blank) {
-        s_manual_blank = false;
-        apply_level(ZD_PANEL_FULL, ZD_FADE_WAKE_MS);
-    }
 }
 
 void zd_tick_notify_host_contact(void)
@@ -158,8 +153,6 @@ void zd_tick_toggle_blank(void)
         zd_tick_wake();
         return;
     }
-    // Restart the idle countdown from here, but without going through
-    // notify_activity, which exists to undo exactly this.
     s_last_activity_us = esp_timer_get_time();
     s_manual_blank = true;
     apply_level(ZD_PANEL_BLANK, ZD_FADE_DIM_MS);

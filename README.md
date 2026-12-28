@@ -60,8 +60,9 @@ driver, because the ESP32-S3 presents a standard USB CDC interface.
 
 The board's BOOT button cycles the playing screen between three layouts: artwork
 alone, artwork with title and status, and artwork with catalogue details. Hold it
-to blank the panel, and press again to wake it. A press that wakes a dimmed
-screen only wakes it, so nothing changes under your finger.
+to turn the screen off, and press again to turn it back on. It stays off until then,
+even when a new game starts, but not through a power cycle. A press that wakes a
+dimmed screen only wakes it, so nothing changes under your finger.
 
 What the button does is configurable, and a host can rebind it or take the events
 for itself. See [docs/protocol.md](docs/protocol.md).
