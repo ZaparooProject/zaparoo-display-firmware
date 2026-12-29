@@ -1372,12 +1372,24 @@ static void handle_line(const char *line)
         copy_text_field(s_pending_state.player, sizeof(s_pending_state.player), line + 7);
         ok();
     } else if (strncmp(line, "PLAYED ", 7) == 0) {
-        s_pending_state.has_play_count = parse_u32(line + 7, &s_pending_state.play_count);
-        s_pending_state.has_play_count ? ok() : err("bad-value");
+        uint32_t count;
+        if (parse_u32(line + 7, &count)) {
+            s_pending_state.play_count = count;
+            s_pending_state.has_play_count = true;
+            ok();
+        } else {
+            err("bad-value");
+        }
     } else if (strncmp(line, "TODAY ", 6) == 0) {
-        s_pending_state.has_today = parse_u32(line + 6, &s_today_seconds);
-        s_today_received_us = esp_timer_get_time();
-        s_pending_state.has_today ? ok() : err("bad-value");
+        uint32_t seconds;
+        if (parse_u32(line + 6, &seconds)) {
+            s_today_seconds = seconds;
+            s_today_received_us = esp_timer_get_time();
+            s_pending_state.has_today = true;
+            ok();
+        } else {
+            err("bad-value");
+        }
     } else if (strncmp(line, "VIEW ", 5) == 0) {
         zapdisplay_view_t view;
         if (parse_view(line + 5, &view)) {

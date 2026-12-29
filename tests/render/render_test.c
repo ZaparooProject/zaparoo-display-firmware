@@ -245,8 +245,8 @@ static const struct {
     const char *name;
     int width, height;
 } COVERS[] = {
-    {"portrait", 192, 288},   {"japanese box art", 211, 288}, {"us box art", 394, 288},
-    {"screenshot", 384, 288}, {"wide render", 512, 276},
+    {"portrait", 192, 288},    {"japanese box art", 211, 288}, {"us box art", 394, 288}, {"screenshot", 384, 288},
+    {"wide render", 512, 276}, {"upright sliver", 1, 288},     {"flat sliver", 512, 1},
 };
 
 static void draw_case(zapdisplay_state_t *state, const scene_case_t *c)

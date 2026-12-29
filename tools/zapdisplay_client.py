@@ -55,6 +55,8 @@ _HELLO_OK = "OK zapdisplay/1"
 _UNSOLICITED_PREFIXES = ("READY ", "EVENT ")
 
 VIEWS = ("label", "scoreboard", "system", "marquee", "handheld")
+# Names of the layouts these replaced, which every firmware still accepts.
+LEGACY_VIEWS = ("art", "detail", "meta")
 SCENES = ("idle", "launching", "playing", "error")
 INPUT_SOURCES = ("button", "encoder", "touch")
 INPUT_ACTIONS = ("down", "up", "click", "double", "long", "delta", "tap")
@@ -303,7 +305,7 @@ class ZapDisplayClient:
         self.command(f"ASSET_USE recent {asset_id} {width} {height} rgb565", expect="OK")
 
     def set_view(self, view: str) -> None:
-        if view not in VIEWS:
+        if view not in VIEWS and view not in LEGACY_VIEWS:
             raise ValueError(f"bad view: {view}")
         self.command(f"VIEW {view}", expect="OK")
 

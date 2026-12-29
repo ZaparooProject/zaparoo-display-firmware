@@ -266,6 +266,9 @@ static void fit_within(const zd_image_t *image, int max_width, int max_height, i
         *width = max_width;
         *height = image->height * max_width / image->width;
     }
+    // A sliver of a cover would otherwise round away to nothing.
+    *width = *width > 0 ? *width : 1;
+    *height = *height > 0 ? *height : 1;
 }
 
 static uint16_t accent_of(const zapdisplay_state_t *state, const zd_image_t *cover)

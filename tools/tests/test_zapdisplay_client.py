@@ -503,3 +503,10 @@ def test_jpeg_cover_is_sent_as_is(client: ZapDisplayClient) -> None:
 
     with pytest.raises(ValueError):
         client.upload_jpeg_cover("cover-1", b"")
+
+
+def test_the_earlier_view_names_still_work(client: ZapDisplayClient) -> None:
+    client.set_view("meta")
+    assert client.serial.commands == ["VIEW meta"]
+    with pytest.raises(ValueError):
+        client.set_view("nonsense")
