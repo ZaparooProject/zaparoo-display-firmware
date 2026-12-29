@@ -165,8 +165,9 @@ the display state, which is what lets the layout tests render and inspect them
 on a host with no hardware attached.
 
 `main/runtime/` owns everything periodic. It runs from the protocol loop's
-existing poll rather than a task of its own, so the firmware is single-threaded
-and nothing needs locking.
+existing poll rather than a task of its own, so everything that touches the display
+is single-threaded and nothing needs locking. The only tasks beside it carry bytes to
+and from the NFC reader.
 
 ## Not implemented
 

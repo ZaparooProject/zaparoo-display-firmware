@@ -147,7 +147,7 @@ unsigned zd_scenes_retention_phase(void)
 // Which parts may appear is the idle_screens setting, resolved into
 // state->idle_elements by the protocol so this stays a pure function of state.
 
-// Nothing to say yet: the mark on the page with one line under it. 
+// Nothing to say yet: the mark on the page with one line under it.
 static void draw_idle_resting(zd_canvas_t *canvas, const zapdisplay_state_t *state, retention_offset_t offset,
                               bool want_mark)
 {

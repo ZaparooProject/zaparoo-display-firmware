@@ -33,7 +33,7 @@ The target is pinned in `CMakeLists.txt`, so a fresh checkout needs no
 - C only. Do not add Arduino, PlatformIO, Rust, a UI toolkit, or a build wrapper without discussion.
 - The protocol is a compatibility contract with devices that cannot be updated in step. New commands are additive and need no version bump; changing or removing one means bumping `ZAPDISPLAY_PROTOCOL` and updating `docs/protocol.md` and Core's driver together.
 - Device→host lines other than a command response must be opt-in, must not begin with `ERR`, and must only be emitted between commands. Hosts match responses by prefix, so an unsolicited line otherwise desynchronises the session.
-- The firmware is deliberately single-threaded. The protocol loop owns the pending state, the asset buffer and the framebuffer. Put periodic work in the tick rather than adding a task or timer.
+- The firmware is deliberately single-threaded. The protocol loop owns the pending state, the asset buffer and the framebuffer. Put periodic work in the tick rather than adding a task or timer. The one exception is the reader port in `main/usb/reader_bridge.c`: its tasks only move bytes, and have to stay on the core and below the priority set in `reader_bridge.h`, or uploads lose data.
 - Keep the layers apart: `main/ui/` knows nothing about the panel, and `main/protocol/` knows nothing about either. Only the display driver knows about rotation and overscan.
 - Colours, spacing and radii come from `main/ui/theme.h`. No literals at the call site.
 - Settings the device must honour with no host attached belong in NVS; anything describing what is currently on screen stays host-pushed and is forgotten on reset.
