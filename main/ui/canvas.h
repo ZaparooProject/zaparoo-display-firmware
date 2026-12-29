@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include "ui/font.h"
+#include "ui/image.h"
 
 // zd_canvas_t draws a logical landscape UI onto a portrait panel framebuffer.
 //
@@ -89,6 +90,20 @@ int zd_canvas_draw_text_elided(zd_canvas_t *canvas, int x, int baseline_y, int m
 int zd_canvas_draw_text_centered(zd_canvas_t *canvas, int center_x, int baseline_y, int max_width,
                                  const zd_font_t *font, const char *utf8, uint16_t color);
 
+// The pixel face, at a whole-number scale. Unlike the text above it is anchored by
+// the top of its capitals: every glyph sits on one 8x8 grid, so there is no second
+// size on the row whose baseline has to match.
+//
+// ZD_PIXEL_CELL is the pen step and the height of a line with its descenders;
+// capitals themselves are ZD_PIXEL_CAP tall. Both are before scaling.
+#define ZD_PIXEL_CELL 8
+#define ZD_PIXEL_CAP 7
+int zd_canvas_pixel_text_width(const char *utf8, int scale);
+void zd_canvas_draw_pixel_text(zd_canvas_t *canvas, int x, int cap_top_y, int scale, const char *utf8, uint16_t color);
+// The same, shaded from one colour at the top of the capitals to another below.
+void zd_canvas_draw_pixel_text_shaded(zd_canvas_t *canvas, int x, int cap_top_y, int scale, const char *utf8,
+                                      uint16_t top_color, uint16_t bottom_color);
+
 // A section heading: a label sitting on a hairline rule. Returns the y below
 // the rule, so callers can stack content without restating the arithmetic.
 int zd_canvas_draw_section_header(zd_canvas_t *canvas, int x, int label_baseline_y, int width, const zd_font_t *font,
@@ -100,6 +115,20 @@ int zd_canvas_draw_section_header(zd_canvas_t *canvas, int x, int label_baseline
 // Cover art, with its corners rounded to match the rest of the chrome.
 void zd_canvas_blit_rgb565_round(zd_canvas_t *canvas, int x, int y, const uint16_t *pixels, int width, int height,
                                  int radius);
+
+// Artwork scaled into a rectangle, filling it and cropping what does not fit. level
+// dims it, from 0 for black to 15 for full brightness.
+void zd_canvas_blit_scaled(zd_canvas_t *canvas, int x, int y, int width, int height, const zd_image_t *image,
+                           int level);
+
+// Artwork as an out-of-focus wash of its own colours, for text to sit on.
+void zd_canvas_draw_backdrop(zd_canvas_t *canvas, int x, int y, int width, int height, const zd_image_t *image,
+                             int level);
+
+// Artwork in four flat shades, dark to light, dithered on square cells. The contrast
+// is stretched to the artwork's own range, because four shades have none to spare.
+void zd_canvas_blit_shades(zd_canvas_t *canvas, int x, int y, int columns, int rows, int cell, const zd_image_t *image,
+                           const uint16_t shades[4]);
 
 // Full-colour image with a separate 4-bit alpha plane, for the logo's bolt.
 void zd_canvas_blit_rgb565_alpha(zd_canvas_t *canvas, int x, int y, const uint16_t *pixels, const uint8_t *alpha,

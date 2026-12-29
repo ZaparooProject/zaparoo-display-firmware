@@ -15,9 +15,11 @@
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "ui/canvas.h"
+#include "ui/image.h"
 #include "ui/scenes.h"
 #include "ui/theme.h"
 
@@ -223,16 +225,18 @@ typedef struct {
 // Idle is one frame whose rows drop out as the device knows less, so the cases
 // sweep the element mask rather than a list of screens.
 static const scene_case_t CASES[] = {
-    {"idle/all", ZAPDISPLAY_SCENE_IDLE, ZAPDISPLAY_VIEW_DETAIL, IDLE_ALL},
-    {"idle/mark-only", ZAPDISPLAY_SCENE_IDLE, ZAPDISPLAY_VIEW_DETAIL, IDLE_MARK},
-    {"idle/clock-only", ZAPDISPLAY_SCENE_IDLE, ZAPDISPLAY_VIEW_DETAIL, IDLE_CLOCK},
-    {"idle/last-only", ZAPDISPLAY_SCENE_IDLE, ZAPDISPLAY_VIEW_DETAIL, IDLE_LAST},
-    {"idle/no-elements", ZAPDISPLAY_SCENE_IDLE, ZAPDISPLAY_VIEW_DETAIL, 0},
-    {"launching", ZAPDISPLAY_SCENE_LAUNCHING, ZAPDISPLAY_VIEW_DETAIL, IDLE_ALL},
-    {"error", ZAPDISPLAY_SCENE_ERROR, ZAPDISPLAY_VIEW_DETAIL, IDLE_ALL},
-    {"playing/art", ZAPDISPLAY_SCENE_PLAYING, ZAPDISPLAY_VIEW_ART, IDLE_ALL},
-    {"playing/detail", ZAPDISPLAY_SCENE_PLAYING, ZAPDISPLAY_VIEW_DETAIL, IDLE_ALL},
-    {"playing/meta", ZAPDISPLAY_SCENE_PLAYING, ZAPDISPLAY_VIEW_META, IDLE_ALL},
+    {"idle/all", ZAPDISPLAY_SCENE_IDLE, ZAPDISPLAY_VIEW_LABEL, IDLE_ALL},
+    {"idle/mark-only", ZAPDISPLAY_SCENE_IDLE, ZAPDISPLAY_VIEW_LABEL, IDLE_MARK},
+    {"idle/clock-only", ZAPDISPLAY_SCENE_IDLE, ZAPDISPLAY_VIEW_LABEL, IDLE_CLOCK},
+    {"idle/last-only", ZAPDISPLAY_SCENE_IDLE, ZAPDISPLAY_VIEW_LABEL, IDLE_LAST},
+    {"idle/no-elements", ZAPDISPLAY_SCENE_IDLE, ZAPDISPLAY_VIEW_LABEL, 0},
+    {"launching", ZAPDISPLAY_SCENE_LAUNCHING, ZAPDISPLAY_VIEW_LABEL, IDLE_ALL},
+    {"error", ZAPDISPLAY_SCENE_ERROR, ZAPDISPLAY_VIEW_LABEL, IDLE_ALL},
+    {"playing/label", ZAPDISPLAY_SCENE_PLAYING, ZAPDISPLAY_VIEW_LABEL, IDLE_ALL},
+    {"playing/scoreboard", ZAPDISPLAY_SCENE_PLAYING, ZAPDISPLAY_VIEW_SCOREBOARD, IDLE_ALL},
+    {"playing/system", ZAPDISPLAY_SCENE_PLAYING, ZAPDISPLAY_VIEW_SYSTEM, IDLE_ALL},
+    {"playing/marquee", ZAPDISPLAY_SCENE_PLAYING, ZAPDISPLAY_VIEW_MARQUEE, IDLE_ALL},
+    {"playing/handheld", ZAPDISPLAY_SCENE_PLAYING, ZAPDISPLAY_VIEW_HANDHELD, IDLE_ALL},
 };
 
 // Cover aspects that actually turn up: portrait Japanese box art, landscape US
@@ -241,8 +245,8 @@ static const struct {
     const char *name;
     int width, height;
 } COVERS[] = {
-    {"portrait", 192, 288},   {"japanese box art", 211, 288}, {"us box art", 394, 288},
-    {"screenshot", 384, 288}, {"wide render", 512, 276},
+    {"portrait", 192, 288},    {"japanese box art", 211, 288}, {"us box art", 394, 288}, {"screenshot", 384, 288},
+    {"wide render", 512, 276}, {"upright sliver", 1, 288},     {"flat sliver", 512, 1},
 };
 
 static void draw_case(zapdisplay_state_t *state, const scene_case_t *c)
@@ -255,16 +259,27 @@ static void draw_case(zapdisplay_state_t *state, const scene_case_t *c)
     zd_scenes_draw(&canvas, state);
 }
 
+// The layouts and the attract screen paint their backgrounds to the edge on purpose, so
+// for them it is the text that has to keep clear; see test_text_keeps_clear_of_the_bezel.
+static bool runs_to_the_edge(const scene_case_t *c)
+{
+    return c->scene == ZAPDISPLAY_SCENE_PLAYING ||
+           (c->scene == ZAPDISPLAY_SCENE_IDLE && (c->idle_elements & (IDLE_CLOCK | IDLE_LAST)) != 0);
+}
+
 // Nothing may sit within the safe margin of a canvas edge, at any retention
 // offset. This is what stops content clipping when the anti-retention shift
 // moves it.
 static void test_edge_clearance(void)
 {
-    puts("edge clearance across every scene, view, rotation and retention offset");
+    puts("edge clearance across every framed scene, rotation and retention offset");
 
     for (size_t r = 0; r < sizeof(ROTATIONS) / sizeof(ROTATIONS[0]); r++) {
         rotation = ROTATIONS[r];
         for (size_t i = 0; i < sizeof(CASES) / sizeof(CASES[0]); i++) {
+            if (runs_to_the_edge(&CASES[i])) {
+                continue;
+            }
             for (size_t j = 0; j < sizeof(COVERS) / sizeof(COVERS[0]); j++) {
                 for (int phase = 0; phase < RETENTION_POSITIONS; phase++) {
                     zapdisplay_state_t state;
@@ -433,163 +448,229 @@ static void test_idle_survives_a_cleared_session(void)
     check(!frames_identical(framebuffer, before), "idle should be reading the last-played slot, not the session title");
 }
 
-// The idle column is centred as a group, so dropping rows must not leave it
-// hanging from the top of the panel. Measured with no block beside it, so the
-// bounds are the column's own.
-static void test_idle_column_stays_centred(void)
-{
-    puts("the idle column stays centred as rows drop out");
-
-    // Masks chosen to leave the mark and the artwork out, so what is measured
-    // is the text column alone: two rows, then four, then five.
-    static const struct {
-        const char *name;
-        uint8_t elements;
-        bool clock;
-        bool played;
-    } STEPS[] = {
-        {"clock and status", IDLE_CLOCK, true, false},
-        {"status and last played", IDLE_LAST, false, true},
-        {"everything but the mark", IDLE_CLOCK | IDLE_LAST, true, true},
-    };
-
-    for (size_t i = 0; i < sizeof(STEPS) / sizeof(STEPS[0]); i++) {
-        zapdisplay_state_t state;
-        zd_canvas_t canvas = make_canvas();
-
-        populated_state(&state);
-        state.scene = ZAPDISPLAY_SCENE_IDLE;
-        state.cover_rgb565 = NULL;
-        state.last_cover_rgb565 = NULL;
-        state.idle_elements = STEPS[i].elements;
-        state.clock_minutes = STEPS[i].clock ? 875 : -1;
-        if (!STEPS[i].played) {
-            state.last_title[0] = '\0';
-        }
-        zd_scenes_draw(&canvas, &state);
-
-        const ink_bounds_t b = ink_bounds();
-        check(b.any, "%s drew nothing", STEPS[i].name);
-        if (!b.any) {
-            continue;
-        }
-        const int centre = (b.min_y + b.max_y) / 2;
-        // Descenders on the bottom row pull the ink box down a little, so this
-        // is a tolerance rather than an equality.
-        check(centre >= ZD_SCREEN_H / 2 - 20 && centre <= ZD_SCREEN_H / 2 + 20,
-              "%s: column centred at y=%d, panel centre is %d", STEPS[i].name, centre, ZD_SCREEN_H / 2);
-    }
-}
-
-// The widest artwork the device accepts must still leave a usable detail
-// column, so the detail view never has to degrade. scenes.c asserts the same
-// relationship at compile time; this checks it end to end, in drawn pixels.
-static void test_widest_art_still_leaves_a_detail_column(void)
-{
-    puts("the widest accepted artwork still leaves a readable detail column");
-
-    zapdisplay_state_t state;
-    zd_canvas_t canvas = make_canvas();
-    static uint16_t as_art[ACTIVE_W * ACTIVE_H];
-
-    populated_state(&state);
-    attach_cover(&state, ZD_COVER_MAX_WIDTH, 276);
-    state.scene = ZAPDISPLAY_SCENE_PLAYING;
-
-    state.view = ZAPDISPLAY_VIEW_ART;
-    zd_scenes_draw(&canvas, &state);
-    memcpy(as_art, framebuffer, sizeof(as_art));
-
-    state.view = ZAPDISPLAY_VIEW_DETAIL;
-    zd_scenes_draw(&canvas, &state);
-    check(!frames_identical(framebuffer, as_art),
-          "detail view degraded to the art view at maximum cover width; the detail column is too narrow");
-
-    // The text column must start clear of the artwork and still reach the safe
-    // area on the right.
-    const int column_x = ZD_SAFE_X + ZD_COVER_MAX_WIDTH + ZD_PAD_GUTTER;
-    check(ZD_CONTENT_RIGHT - column_x >= ZD_DETAIL_MIN_W, "detail column is %d px, minimum is %d",
-          ZD_CONTENT_RIGHT - column_x, ZD_DETAIL_MIN_W);
-}
-
 // The playing views must actually differ; a view switch that changed nothing
 // would be a silent regression the device could not report.
 static void test_views_differ(void)
 {
-    puts("playing views render differently from one another");
+    puts("playing layouts render differently from one another");
 
-    static uint16_t art[ACTIVE_W * ACTIVE_H];
-    static uint16_t detail[ACTIVE_W * ACTIVE_H];
+    static uint16_t frames[ZAPDISPLAY_VIEW_COUNT][ACTIVE_W * ACTIVE_H];
     zapdisplay_state_t state;
     zd_canvas_t canvas = make_canvas();
 
     populated_state(&state);
     attach_cover(&state, 192, 288);
     state.scene = ZAPDISPLAY_SCENE_PLAYING;
-
-    state.view = ZAPDISPLAY_VIEW_ART;
-    zd_scenes_draw(&canvas, &state);
-    memcpy(art, framebuffer, sizeof(art));
-
-    state.view = ZAPDISPLAY_VIEW_DETAIL;
-    zd_scenes_draw(&canvas, &state);
-    memcpy(detail, framebuffer, sizeof(detail));
-    check(!frames_identical(art, detail), "art and detail views render identically");
-
-    state.view = ZAPDISPLAY_VIEW_META;
-    zd_scenes_draw(&canvas, &state);
-    check(!frames_identical(framebuffer, detail), "detail and meta views render identically");
-}
-
-// Cover pixels must reach the panel unaltered apart from the corner rounding.
-static void test_cover_is_blitted(void)
-{
-    puts("cover artwork reaches the framebuffer");
-
-    zapdisplay_state_t state;
-    zd_canvas_t canvas = make_canvas();
-
-    populated_state(&state);
-    attach_cover(&state, 192, 288);
-    state.scene = ZAPDISPLAY_SCENE_PLAYING;
-    state.view = ZAPDISPLAY_VIEW_DETAIL;
-    zd_scenes_draw(&canvas, &state);
-
-    int matched = 0;
-    for (int y = ZD_SAFE_Y; y < ZD_SAFE_Y + 288; y++) {
-        for (int x = ZD_SAFE_X; x < ZD_SAFE_X + 192; x++) {
-            if (logical_pixel(x, y) == 0xF800) {
-                matched++;
-            }
-        }
-    }
-    // Rounded corners and the retention offset lose a few pixels; the bulk of
-    // the artwork must still be there.
-    check(matched > 192 * 288 * 95 / 100, "only %d of %d cover pixels landed", matched, 192 * 288);
-}
-
-// Long text must be elided rather than overrunning the column it was given.
-static void test_long_text_is_elided(void)
-{
-    puts("over-long text stays inside its column");
-
-    zapdisplay_state_t state;
-    zd_canvas_t canvas = make_canvas();
-
-    populated_state(&state);
-    attach_cover(&state, 192, 288);
-    memset(state.title, 'W', sizeof(state.title) - 1);
-    state.title[sizeof(state.title) - 1] = '\0';
-    memset(state.developer, 'W', sizeof(state.developer) - 1);
-    state.developer[sizeof(state.developer) - 1] = '\0';
-    state.scene = ZAPDISPLAY_SCENE_PLAYING;
-
     for (int view = 0; view < ZAPDISPLAY_VIEW_COUNT; view++) {
         state.view = (zapdisplay_view_t)view;
         zd_scenes_draw(&canvas, &state);
-        const ink_bounds_t b = ink_bounds();
-        check(b.max_x < ZD_SCREEN_W - ZD_SAFE_X / 2, "view %d: text reached x=%d, past the safe area", view, b.max_x);
+        memcpy(frames[view], framebuffer, sizeof(frames[view]));
+        for (int other = 0; other < view; other++) {
+            check(!frames_identical(frames[view], frames[other]), "%s and %s render identically",
+                  zapdisplay_view_name((zapdisplay_view_t)view), zapdisplay_view_name((zapdisplay_view_t)other));
+        }
     }
+}
+
+// Every layout that shows the cover in colour has to show that cover, not a tint of it.
+static void test_cover_is_drawn(void)
+{
+    puts("cover artwork reaches the framebuffer");
+
+    static const zapdisplay_view_t VIEWS[] = {ZAPDISPLAY_VIEW_LABEL, ZAPDISPLAY_VIEW_SCOREBOARD,
+                                              ZAPDISPLAY_VIEW_SYSTEM};
+    zapdisplay_state_t state;
+    zd_canvas_t canvas = make_canvas();
+
+    populated_state(&state);
+    attach_cover(&state, 192, 288);
+    state.scene = ZAPDISPLAY_SCENE_PLAYING;
+    for (size_t i = 0; i < sizeof(VIEWS) / sizeof(VIEWS[0]); i++) {
+        state.view = VIEWS[i];
+        zd_scenes_draw(&canvas, &state);
+        const ink_bounds_t b = bounds_of_color(0xF800);
+        const int width = b.max_x - b.min_x + 1;
+        const int height = b.max_y - b.min_y + 1;
+
+        check(b.any && height >= 180, "%s drew the cover %d px tall", zapdisplay_view_name(VIEWS[i]), height);
+        check(abs(width * 288 - height * 192) <= 288 * 2, "%s drew a 192x288 cover at %dx%d",
+              zapdisplay_view_name(VIEWS[i]), width, height);
+    }
+}
+
+static void fill_text(char *field, size_t size, const char *word)
+{
+    field[0] = '\0';
+    while (strlen(field) + strlen(word) < size) {
+        strcat(field, word);
+    }
+}
+
+// Sets every text field to something as long as it can hold, made of one word over and
+// over. Two different words give two frames that differ wherever text can land.
+static void saturate_text(zapdisplay_state_t *state, const char *word)
+{
+    fill_text(state->title, sizeof(state->title), word);
+    fill_text(state->system, sizeof(state->system), word);
+    fill_text(state->status, sizeof(state->status), word);
+    fill_text(state->developer, sizeof(state->developer), word);
+    fill_text(state->genre, sizeof(state->genre), word);
+    fill_text(state->player, sizeof(state->player), word);
+    fill_text(state->last_title, sizeof(state->last_title), word);
+    fill_text(state->year, sizeof(state->year), word);
+    fill_text(state->players, sizeof(state->players), word);
+}
+
+// A case covers the outermost pixels of the panel, so text has to stay well inside them
+// however long it is, whatever artwork is beside it and wherever the retention offset
+// has moved it. Both an unbroken run and one that wraps are tried.
+static void test_text_keeps_clear_of_the_bezel(void)
+{
+    puts("text keeps clear of the bezel in every layout");
+
+    enum { CLEARANCE = 12 };
+    static const char *const WORDS[][2] = {{"W", "M"}, {"WWW ", "MMM "}, {"Wii ", "Mom "}};
+    static uint16_t first[ACTIVE_W * ACTIVE_H];
+
+    for (size_t i = 0; i < sizeof(CASES) / sizeof(CASES[0]); i++) {
+        if (!runs_to_the_edge(&CASES[i])) {
+            continue;
+        }
+        for (size_t j = 0; j <= sizeof(COVERS) / sizeof(COVERS[0]); j++) {
+            for (size_t w = 0; w < sizeof(WORDS) / sizeof(WORDS[0]); w++) {
+                for (int phase = 0; phase < RETENTION_POSITIONS; phase++) {
+                    zapdisplay_state_t state;
+                    int worst = ZD_SCREEN_W;
+
+                    populated_state(&state);
+                    state.has_today = state.has_play_count = true;
+                    state.play_count = 4294967295u;
+                    // One round past the end draws with no cover at all.
+                    if (j < sizeof(COVERS) / sizeof(COVERS[0])) {
+                        attach_cover(&state, COVERS[j].width, COVERS[j].height);
+                    }
+                    saturate_text(&state, WORDS[w][0]);
+                    draw_case(&state, &CASES[i]);
+                    memcpy(first, framebuffer, sizeof(first));
+                    saturate_text(&state, WORDS[w][1]);
+                    draw_case(&state, &CASES[i]);
+
+                    for (int y = 0; y < ZD_SCREEN_H; y++) {
+                        for (int x = 0; x < ZD_SCREEN_W; x++) {
+                            if (logical_pixel_in(first, 0, x, y) == logical_pixel(x, y)) {
+                                continue;
+                            }
+                            const int across = x < ZD_SCREEN_W - 1 - x ? x : ZD_SCREEN_W - 1 - x;
+                            const int down = y < ZD_SCREEN_H - 1 - y ? y : ZD_SCREEN_H - 1 - y;
+                            const int edge = across < down ? across : down;
+                            worst = edge < worst ? edge : worst;
+                        }
+                    }
+                    check(worst < ZD_SCREEN_W, "%s showed none of its text", CASES[i].name);
+                    check(worst >= CLEARANCE, "%s cover %zu words %zu phase %d: text %dpx from an edge, needs %d",
+                          CASES[i].name, j, w, phase, worst, CLEARANCE);
+                    zd_scenes_retention_advance();
+                }
+            }
+        }
+    }
+}
+
+// Systems are recognised by whole words. GENESIS contains NES, and for a while that was
+// enough to give one console the other's colours.
+static void test_system_looks_match_whole_words(void)
+{
+    puts("a system's look is chosen by whole words");
+
+    static const struct {
+        const char *system, *same, *different;
+    } TRIPLES[] = {
+        {"Sega Genesis", "Sega Mega Drive", "NES"},
+        {"Super Nintendo", "SNES", "Nintendo Entertainment System"},
+        {"Game Boy", "Nintendo Game Boy", "Game Boy Advance"},
+    };
+    zapdisplay_state_t state;
+    zd_canvas_t canvas = make_canvas();
+
+    for (size_t i = 0; i < sizeof(TRIPLES) / sizeof(TRIPLES[0]); i++) {
+        const char *const names[3] = {TRIPLES[i].system, TRIPLES[i].same, TRIPLES[i].different};
+        uint16_t outline[3];
+
+        for (int n = 0; n < 3; n++) {
+            populated_state(&state);
+            state.scene = ZAPDISPLAY_SCENE_PLAYING;
+            state.view = ZAPDISPLAY_VIEW_SYSTEM;
+            snprintf(state.system, sizeof(state.system), "%s", names[n]);
+            zd_scenes_draw(&canvas, &state);
+            // The left border of the first fact box, which is the look's own colour and
+            // the brightest thing in a strip too narrow to reach the text inside it.
+            outline[n] = 0;
+            for (int x = ZD_PAD_SCREEN_X - 2; x < ZD_PAD_SCREEN_X + 6; x++) {
+                const uint16_t color = logical_pixel(x, 246);
+                if (zd_theme_luma565(color) > zd_theme_luma565(outline[n])) {
+                    outline[n] = color;
+                }
+            }
+        }
+        check(outline[0] == outline[1], "%s and %s should look alike", names[0], names[1]);
+        check(outline[0] != outline[2], "%s should not look like %s", names[0], names[2]);
+    }
+}
+
+// The colour a layout takes from the artwork is what ties the two together, so it has
+// to be the colour a person would name, not an average of everything.
+static void test_accent_is_the_artworks_own(void)
+{
+    puts("the accent is the artwork's strongest colour");
+
+    static uint16_t pixels[64 * 64];
+    const zd_image_t image = {pixels, 64, 64};
+
+    for (int i = 0; i < 64 * 64; i++) {
+        pixels[i] = i % 64 < 40 ? 0x4208 : 0x0014; // mostly grey, some dark blue
+    }
+    const uint16_t blue = zd_image_accent(&image, 0x1234);
+    check((blue & 0x1F) > 24 && (blue >> 11) < 4, "grey and dark blue artwork gave %04x", blue);
+
+    for (int i = 0; i < 64 * 64; i++) {
+        pixels[i] = 0x8410;
+    }
+    check(zd_image_accent(&image, 0x1234) == 0x1234, "artwork with no colour should use the fallback");
+}
+
+// The attract strip has to show the covers it was given, and has to cope with having
+// been given hardly any.
+static void test_attract_strip(void)
+{
+    puts("the attract screen shows recent covers however many there are");
+
+    static uint16_t thumbs[ZD_RECENT_MAX][ZD_RECENT_W * ZD_RECENT_H];
+    static uint16_t none[ACTIVE_W * ACTIVE_H];
+    zapdisplay_state_t state;
+    zd_canvas_t canvas = make_canvas();
+
+    populated_state(&state);
+    state.scene = ZAPDISPLAY_SCENE_IDLE;
+    state.idle_elements = IDLE_ALL;
+    zd_scenes_draw(&canvas, &state);
+    memcpy(none, framebuffer, sizeof(none));
+
+    for (int i = 0; i < ZD_RECENT_MAX; i++) {
+        for (int p = 0; p < ZD_RECENT_W * ZD_RECENT_H; p++) {
+            thumbs[i][p] = 0xF81F;
+        }
+        state.recent[i] = thumbs[i];
+        state.recent_count = (uint8_t)(i + 1);
+        zd_scenes_draw(&canvas, &state);
+        check(!frames_identical(framebuffer, none), "%d recent covers changed nothing", i + 1);
+        // The headline has to stay readable over them.
+        const ink_bounds_t headline = bounds_of_color(ZD_C_HEADLINE);
+        check(headline.any && headline.max_x - headline.min_x > 400, "%d recent covers hid the headline", i + 1);
+    }
+
+    state.idle_elements = IDLE_ALL & ~IDLE_LAST;
+    zd_scenes_draw(&canvas, &state);
+    check(!bounds_of_color(0xF81F).any, "the last-played bit off should leave the covers out too");
 }
 
 // Every text field is a fixed-size buffer the protocol truncates into. Drawing
@@ -839,11 +920,12 @@ int main(void)
     test_only_launching_reports_a_band();
     test_idle_degrades();
     test_idle_survives_a_cleared_session();
-    test_idle_column_stays_centred();
-    test_widest_art_still_leaves_a_detail_column();
     test_views_differ();
-    test_cover_is_blitted();
-    test_long_text_is_elided();
+    test_cover_is_drawn();
+    test_text_keeps_clear_of_the_bezel();
+    test_system_looks_match_whole_words();
+    test_accent_is_the_artworks_own();
+    test_attract_strip();
     test_empty_state_still_renders();
 
     printf("\n%d checks, %d failures\n", checks, failures);

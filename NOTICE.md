@@ -17,6 +17,15 @@ font binary, and it does not use the reserved font name.
 Noto Sans is also the interface typeface of the Zaparoo frontend, so the display
 accessory and the frontend set text in the same face.
 
+## Press Start 2P
+
+The same generated file contains glyph bitmaps rasterised from the Press Start 2P
+typeface, from the copy vendored at `tools/assets/PressStart2P.ttf`. Press Start
+2P is Copyright 2012 The Press Start 2P Project Authors (cody@zone38.net), with
+Reserved Font Name "Press Start 2P", and is licensed under the SIL Open Font
+License 1.1, reproduced in full at
+[licenses/PressStart2P-OFL.txt](licenses/PressStart2P-OFL.txt).
+
 ## Zaparoo brand mark
 
 `main/ui/generated_logo.c` contains a bitmap rendering of the Zaparoo logo,

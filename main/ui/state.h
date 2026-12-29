@@ -24,17 +24,28 @@ typedef enum {
     ZAPDISPLAY_SCENE_ERROR,
 } zapdisplay_scene_t;
 
-// How the playing scene arranges what it has. The host supplies one set of
-// fields; the view decides how much of it competes with the artwork.
+// How the playing scene is laid out. Every layout draws from the same fields and the
+// same one cover, so changing between them never needs the host.
 typedef enum {
-    // Artwork only, filling the panel.
-    ZAPDISPLAY_VIEW_ART = 0,
-    // Artwork beside title, system and status.
-    ZAPDISPLAY_VIEW_DETAIL,
-    // Artwork beside the catalogue metadata.
-    ZAPDISPLAY_VIEW_META,
+    // A cartridge label: the system across the top, the title over a wash of the
+    // artwork's own colours.
+    ZAPDISPLAY_VIEW_LABEL = 0,
+    // A game's score line: how long, how often, and who.
+    ZAPDISPLAY_VIEW_SCOREBOARD,
+    // The system's own colour and backdrop.
+    ZAPDISPLAY_VIEW_SYSTEM,
+    // An arcade marquee: the title and nothing else.
+    ZAPDISPLAY_VIEW_MARQUEE,
+    // Four shades of green.
+    ZAPDISPLAY_VIEW_HANDHELD,
     ZAPDISPLAY_VIEW_COUNT,
 } zapdisplay_view_t;
+
+// Small covers of what was played before, most recent first. The device makes them
+// itself from artwork it has already been sent.
+#define ZD_RECENT_MAX 6
+#define ZD_RECENT_W 146
+#define ZD_RECENT_H 178
 
 // The parts idle may show, as bit positions in the idle_screens setting.
 //
@@ -59,12 +70,19 @@ typedef struct {
     char system[48];
     char status[48];
     char message[96];
-    // Catalogue metadata. Shown by the meta view; empty fields are skipped
-    // rather than drawn as a gap, because most systems fill only some of them.
+    // Catalogue metadata. Empty fields are skipped rather than drawn as a gap,
+    // because most systems fill only some of them.
     char year[8];
     char developer[48];
     char genre[32];
     char players[16];
+    // What the scoreboard shows beside the session clock. Each is left out until a
+    // host sends it.
+    char player[24];
+    uint32_t play_count;
+    uint32_t today_seconds;
+    bool has_play_count;
+    bool has_today;
     const uint16_t *cover_rgb565;
     // What was last actually played. Kept apart from title/system/cover so idle
     // can show it without a host re-sending anything, and so a CLEAR followed by
@@ -77,6 +95,8 @@ typedef struct {
     const uint16_t *last_cover_rgb565;
     uint16_t last_cover_width;
     uint16_t last_cover_height;
+    const uint16_t *recent[ZD_RECENT_MAX];
+    uint8_t recent_count;
     uint16_t accent_color;
     uint16_t cover_width;
     uint16_t cover_height;

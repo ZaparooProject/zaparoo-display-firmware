@@ -43,8 +43,13 @@ esptool --chip esp32s3 --port /dev/ttyACM0 --baud 460800 \
     0x20000 zaparoo_display_firmware.bin
 ```
 
-The board normally resets into download mode on its own. If it does not, hold
-BOOT, tap RESET, then release BOOT before running the command.
+A board already running this firmware has to be told to enter download mode first:
+
+```sh
+python tools/zapdisplay_bootloader.py
+```
+
+If it does not respond to that, hold BOOT while plugging the cable in.
 
 On Linux the serial device is owned by the `dialout` group; add yourself with
 `sudo usermod -aG dialout "$USER"` and log back in. On macOS the board appears
@@ -53,13 +58,26 @@ driver, because the ESP32-S3 presents a standard USB CDC interface.
 
 ## Controls
 
-The board's BOOT button cycles the playing screen between three layouts: artwork
-alone, artwork with title and status, and artwork with catalogue details. Hold it
-to blank the panel, and press again to wake it. A press that wakes a dimmed
-screen only wakes it, so nothing changes under your finger.
+The board's BOOT button steps through five layouts for a running game: a cartridge
+label, a scoreboard, one themed after the console, an arcade marquee and a green
+handheld screen. The display remembers the one you leave it on, and layouts you do not
+want can be turned off with the `views` setting. With no game running, a press names the
+layout the next one will use.
+
+Hold the button to turn the screen off, and press it to turn it back on. It stays off
+until then, even when a new game starts, but not through a power cycle. A press that
+wakes a dimmed screen only wakes it, so nothing changes under your finger.
+
+With nothing running it asks for a card, over the games you played last.
 
 What the button does is configurable, and a host can rebind it or take the events
 for itself. See [docs/protocol.md](docs/protocol.md).
+
+## Adding an NFC reader
+
+A PN532 module can be wired to the board and share its USB cable. It appears to
+the host as a serial reader of its own, next to the display. See
+[docs/hardware.md](docs/hardware.md).
 
 ## Using it with Zaparoo Core
 
@@ -147,8 +165,9 @@ the display state, which is what lets the layout tests render and inspect them
 on a host with no hardware attached.
 
 `main/runtime/` owns everything periodic. It runs from the protocol loop's
-existing poll rather than a task of its own, so the firmware is single-threaded
-and nothing needs locking.
+existing poll rather than a task of its own, so everything that touches the display
+is single-threaded and nothing needs locking. The only tasks beside it carry bytes to
+and from the NFC reader.
 
 ## Not implemented
 

@@ -3,6 +3,7 @@
 
 #include "protocol/zapdisplay_protocol.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -12,17 +13,20 @@
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_rom_crc.h"
 #include "esp_timer.h"
 #include "input/button.h"
 #include "input/input.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "driver/usb_serial_jtag_vfs.h"
 #include "runtime/session.h"
 #include "runtime/tick.h"
+#include "ui/image.h"
+#include "ui/jpeg.h"
 #include "ui/scenes.h"
 #include "settings/settings.h"
 #include "ui/state.h"
+#include "usb/usb_ports.h"
 
 static const char *TAG = "zapdisplay.protocol";
 
@@ -53,6 +57,23 @@ enum {
     // Give up on a host that announced payload bytes and then stopped sending.
     // Without this the protocol loop blocks until the device is power cycled.
     STREAM_READ_TIMEOUT_US = 5 * 1000 * 1000,
+
+    // How long a command line split by the console's RX boundary has to
+    // complete. The pieces of a real command are one host write arriving back
+    // to back, so this only has to cover scheduling jitter. It is deliberately
+    // far shorter than STREAM_READ_TIMEOUT_US, which read_line used to borrow:
+    // five seconds is long enough for unrelated bytes already in the RX path to
+    // still be sitting there when the host sends its first real command, and
+    // read_line then concatenates the two.
+    LINE_CONTINUATION_TIMEOUT_US = 500 * 1000,
+
+    LAYOUT_TOAST_SECONDS = 3,
+
+    // Longest sleep between looks at an empty payload window. New data ends it early.
+    PAYLOAD_WAIT_MS = 20,
+
+    // How often the panel's own work is done and the button is looked at.
+    TICK_PERIOD_MS = 20,
 };
 
 static zapdisplay_state_t s_pending_state;
@@ -71,6 +92,19 @@ static cover_slot_t s_cover;
 // device holding artwork it can no longer name.
 static char s_last_title[64];
 static char s_last_system[48];
+
+// Small copies of the covers played so far, newest first, for the attract screen.
+// They are made here because the device holds only one full cover at a time.
+typedef struct {
+    char id[48];
+    uint16_t *pixels;
+} recent_t;
+static recent_t s_recent[ZD_RECENT_MAX];
+
+// What TODAY said and when it said it. The host sends the total once, so the device
+// counts on from there for as long as the game runs.
+static uint32_t s_today_seconds;
+static int64_t s_today_received_us;
 static bool s_quiet_mode;
 // Device-to-host event lines are off until a host asks for them. Every existing
 // host parses responses by prefix and treats any unexpected line as noise, so
@@ -214,14 +248,7 @@ static bool parse_hex_u32(const char *text, uint32_t *value)
 
 static uint32_t crc32_update(uint32_t crc, const uint8_t *data, size_t length)
 {
-    crc = ~crc;
-    for (size_t i = 0; i < length; ++i) {
-        crc ^= data[i];
-        for (int bit = 0; bit < 8; ++bit) {
-            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
-        }
-    }
-    return ~crc;
+    return esp_rom_crc32_le(crc, data, length);
 }
 
 static bool base64_value(char c, uint8_t *value)
@@ -301,12 +328,12 @@ static bool read_exact(void *buffer, size_t length)
     int64_t deadline_us = esp_timer_get_time() + STREAM_READ_TIMEOUT_US;
 
     while (remaining > 0) {
-        const size_t got = fread(cursor, 1, remaining, stdin);
+        const size_t got = zd_usb_read(cursor, remaining);
         if (got == 0) {
             if (esp_timer_get_time() > deadline_us) {
                 return false;
             }
-            vTaskDelay(pdMS_TO_TICKS(1));
+            zd_usb_wait_readable(PAYLOAD_WAIT_MS);
             continue;
         }
         cursor += got;
@@ -351,7 +378,9 @@ static void send_info(void)
     const zd_display_profile_t *profile = zd_display_get_profile();
 
     printf("INFO %s fw=%s display=%s visible=%ux%u transport=cdc "
-           "features=scenes,assets-b64,assets-raw,quiet,settings,views,meta,toast,clock,input\n",
+           "features=scenes,assets-b64,assets-raw,assets-jpeg,quiet,settings,views,meta,toast,clock,input,bootloader,"
+           "layouts,stats,"
+           "recent\n",
            ZAPDISPLAY_PROTOCOL, firmware_version(), profile->name, profile->timing.visible_width,
            profile->timing.visible_height);
     fflush(stdout);
@@ -388,13 +417,13 @@ static void handle_benchmark(uint32_t expected_bytes)
     int64_t deadline_us = start_us + STREAM_READ_TIMEOUT_US;
     while (remaining > 0) {
         const size_t wanted = remaining < sizeof(buffer) ? remaining : sizeof(buffer);
-        const size_t got = fread(buffer, 1, wanted, stdin);
+        const size_t got = zd_usb_read(buffer, wanted);
         if (got == 0) {
             if (esp_timer_get_time() > deadline_us) {
                 err("timeout");
                 return;
             }
-            vTaskDelay(pdMS_TO_TICKS(1));
+            zd_usb_wait_readable(PAYLOAD_WAIT_MS);
             continue;
         }
         for (size_t i = 0; i < got; ++i) {
@@ -632,6 +661,25 @@ static void handle_asset_chunk_raw(const char *args)
     step_launch_animation();
 }
 
+// unpack_asset turns a finished JPEG upload into the pixels everything after it works
+// with, so a cover is used the same way however it was sent.
+static bool unpack_asset(void)
+{
+    int width;
+    int height;
+    uint16_t *pixels =
+        zd_jpeg_decode(s_asset.data, s_asset.received_bytes, ZD_COVER_MAX_WIDTH, ZD_COVER_MAX_HEIGHT, &width, &height);
+
+    if (pixels == NULL) {
+        return false;
+    }
+    heap_caps_free(s_asset.data);
+    s_asset.data = (uint8_t *)pixels;
+    s_asset.received_bytes = (uint32_t)(width * height) * sizeof(uint16_t);
+    strlcpy(s_asset.mime, "image/rgb565", sizeof(s_asset.mime));
+    return true;
+}
+
 static void handle_asset_end(const char *id)
 {
     if (!s_asset.active) {
@@ -652,10 +700,16 @@ static void handle_asset_end(const char *id)
         return;
     }
 
+    const uint32_t sent_bytes = s_asset.received_bytes;
+    if (strcmp(s_asset.mime, "image/jpeg") == 0 && !unpack_asset()) {
+        err("bad-image");
+        asset_reset();
+        return;
+    }
+
     s_asset.active = false;
     s_asset.complete = true;
-    printf("OK ASSET %s bytes=%lu crc=%08lx\n", s_asset.id, (unsigned long)s_asset.received_bytes,
-           (unsigned long)s_asset.crc);
+    printf("OK ASSET %s bytes=%lu crc=%08lx\n", s_asset.id, (unsigned long)sent_bytes, (unsigned long)s_asset.crc);
     fflush(stdout);
 }
 
@@ -693,6 +747,33 @@ static void commit_cover(uint16_t width, uint16_t height)
     }
 }
 
+// remember_recent puts a cover at the front of the recent ones, or moves it there if
+// it is among them already.
+static void remember_recent(const char *id, const uint8_t *data, int width, int height)
+{
+    int slot = 0;
+
+    while (slot < ZD_RECENT_MAX - 1 && s_recent[slot].pixels != NULL && strcmp(s_recent[slot].id, id) != 0) {
+        slot++;
+    }
+
+    recent_t entry = s_recent[slot];
+    if (entry.pixels == NULL || strcmp(entry.id, id) != 0) {
+        const zd_image_t cover = {(const uint16_t *)data, width, height};
+
+        if (entry.pixels == NULL) {
+            entry.pixels = heap_caps_malloc(ZD_RECENT_W * ZD_RECENT_H * sizeof(uint16_t), MALLOC_CAP_SPIRAM);
+            if (entry.pixels == NULL) {
+                return; // The strip is decoration; the cover itself still shows.
+            }
+        }
+        strlcpy(entry.id, id, sizeof(entry.id));
+        zd_image_thumbnail(&cover, entry.pixels, ZD_RECENT_W, ZD_RECENT_H);
+    }
+    memmove(&s_recent[1], &s_recent[0], (size_t)slot * sizeof(s_recent[0]));
+    s_recent[0] = entry;
+}
+
 static void handle_asset_use(const char *args)
 {
     char role[16] = {0};
@@ -708,7 +789,8 @@ static void handle_asset_use(const char *args)
         err("bad-asset-use");
         return;
     }
-    if (strcmp(role, "cover") != 0 || strcmp(format, "rgb565") != 0) {
+    const bool recent = strcmp(role, "recent") == 0;
+    if ((!recent && strcmp(role, "cover") != 0) || strcmp(format, "rgb565") != 0) {
         err("bad-asset-use");
         return;
     }
@@ -721,7 +803,7 @@ static void handle_asset_use(const char *args)
 
     // Already committed. Re-selecting costs nothing, so a host that cleared the
     // scene or reconnected does not have to upload the same cover again.
-    if (s_cover.data != NULL && strcmp(id, s_cover.id) == 0) {
+    if (!recent && s_cover.data != NULL && strcmp(id, s_cover.id) == 0) {
         select_cover();
         ok();
         return;
@@ -740,6 +822,13 @@ static void handle_asset_use(const char *args)
         return;
     }
 
+    if (recent) {
+        remember_recent(id, s_asset.data, (int)width, (int)height);
+        asset_reset();
+        ok();
+        return;
+    }
+
     commit_cover((uint16_t)width, (uint16_t)height);
     select_cover();
     ok();
@@ -755,6 +844,10 @@ static void refresh_derived_fields(void)
     const char *toast = zd_session_toast();
 
     s_pending_state.has_elapsed = zd_session_elapsed(&s_pending_state.elapsed_seconds);
+    if (s_pending_state.has_today) {
+        s_pending_state.today_seconds =
+            s_today_seconds + (uint32_t)((esp_timer_get_time() - s_today_received_us) / 1000000);
+    }
     s_pending_state.clock_minutes = zd_session_clock_minutes();
     s_pending_state.idle_elements = (uint8_t)zd_settings_get(ZD_SETTING_IDLE_SCREENS);
     strlcpy(s_pending_state.last_title, s_last_title, sizeof(s_pending_state.last_title));
@@ -764,6 +857,11 @@ static void refresh_derived_fields(void)
     s_pending_state.last_cover_rgb565 = (const uint16_t *)s_cover.data;
     s_pending_state.last_cover_width = s_cover.width;
     s_pending_state.last_cover_height = s_cover.height;
+    s_pending_state.recent_count = 0;
+    for (int i = 0; i < ZD_RECENT_MAX; ++i) {
+        s_pending_state.recent[i] = s_recent[i].pixels;
+        s_pending_state.recent_count += s_recent[i].pixels != NULL;
+    }
     s_pending_state.progress_phase = zd_tick_progress_phase();
     s_pending_state.has_toast = toast != NULL;
     if (toast != NULL) {
@@ -786,6 +884,7 @@ static void content_snapshot(zapdisplay_state_t *out, const zapdisplay_state_t *
     memcpy(out, in, sizeof(*out));
     out->elapsed_seconds = 0;
     out->has_elapsed = false;
+    out->today_seconds = 0;
     out->clock_minutes = -1;
     out->progress_phase = 0;
     out->has_toast = false;
@@ -840,6 +939,10 @@ static void flush_events(void)
 {
     char text[64];
 
+    if (!zd_usb_host_listening()) {
+        s_event_count = 0;
+        return;
+    }
     for (uint8_t i = 0; i < s_event_count; i++) {
         zd_input_format(&s_event_queue[i], text, sizeof(text));
         printf("EVENT %s\n", text);
@@ -860,12 +963,12 @@ static void send_state(void)
     const bool has_elapsed = zd_session_elapsed(&elapsed);
 
     printf("STATE scene=%s view=%s panel=%s brightness=%u idle=%lu silent=%lu retention=%u idle_elements=%u "
-           "elapsed=%ld clock=%d toast=%d\n",
+           "elapsed=%ld clock=%d toast=%d stack=%u\n",
            zapdisplay_scene_name(s_pending_state.scene), zapdisplay_view_name(s_pending_state.view),
            zd_tick_panel_level_name(zd_tick_panel_level()), zd_board_backlight_get_percent(),
            (unsigned long)zd_tick_idle_seconds(), (unsigned long)zd_tick_silent_seconds(), zd_scenes_retention_phase(),
            (unsigned)zd_settings_get(ZD_SETTING_IDLE_SCREENS), has_elapsed ? (long)elapsed : -1L,
-           zd_session_clock_minutes(), zd_session_toast() != NULL ? 1 : 0);
+           zd_session_clock_minutes(), zd_session_toast() != NULL ? 1 : 0, (unsigned)uxTaskGetStackHighWaterMark(NULL));
     fflush(stdout);
 }
 
@@ -880,6 +983,9 @@ static void remember_last_played(void)
     }
     strlcpy(s_last_title, s_pending_state.title, sizeof(s_last_title));
     strlcpy(s_last_system, s_pending_state.system, sizeof(s_last_system));
+    if (s_pending_state.cover_rgb565 != NULL) {
+        remember_recent(s_cover.id, s_cover.data, s_cover.width, s_cover.height);
+    }
 }
 
 static void handle_show(void)
@@ -913,6 +1019,33 @@ static void reset_pending_state(void)
 // so one key covers the whole range.
 static const uint8_t BRIGHTNESS_STEPS[] = {100, 60, 30, 10};
 
+// step_view moves to the next layout the views setting leaves in, and keeps it, so the
+// device comes back on the layout a person chose rather than the one it shipped with.
+static void step_view(int direction)
+{
+    const uint32_t enabled = zd_settings_get(ZD_SETTING_VIEWS);
+    int view = s_pending_state.view;
+
+    for (int i = 0; i < ZAPDISPLAY_VIEW_COUNT; ++i) {
+        view = (view + direction + ZAPDISPLAY_VIEW_COUNT) % ZAPDISPLAY_VIEW_COUNT;
+        if (enabled == 0 || (enabled & (1u << view)) != 0) {
+            break;
+        }
+    }
+    s_pending_state.view = (zapdisplay_view_t)view;
+    zd_settings_set(ZD_SETTING_VIEW, (uint32_t)view);
+
+    // Only a game is drawn in a layout. Anywhere else the press would change nothing
+    // anyone could see, so say what it did.
+    if (s_pending_state.scene != ZAPDISPLAY_SCENE_PLAYING) {
+        char text[32];
+
+        snprintf(text, sizeof(text), "Layout: %s", zapdisplay_view_name(s_pending_state.view));
+        text[strlen("Layout: ")] = (char)toupper((unsigned char)text[strlen("Layout: ")]);
+        zd_session_set_toast(text, LAYOUT_TOAST_SECONDS);
+    }
+}
+
 // apply_binding carries out a display-local action. Anything the device cannot
 // act on itself returns false so the caller forwards it to the host instead.
 static bool apply_binding(zd_input_binding_t binding, bool *redraw)
@@ -924,12 +1057,11 @@ static bool apply_binding(zd_input_binding_t binding, bool *redraw)
         zd_tick_wake();
         return true;
     case ZD_BIND_VIEW_NEXT:
-        s_pending_state.view = (zapdisplay_view_t)((s_pending_state.view + 1) % ZAPDISPLAY_VIEW_COUNT);
+        step_view(1);
         *redraw = true;
         return true;
     case ZD_BIND_VIEW_PREV:
-        s_pending_state.view =
-            (zapdisplay_view_t)((s_pending_state.view + ZAPDISPLAY_VIEW_COUNT - 1) % ZAPDISPLAY_VIEW_COUNT);
+        step_view(-1);
         *redraw = true;
         return true;
     case ZD_BIND_BRIGHTNESS_CYCLE: {
@@ -1015,6 +1147,15 @@ static bool parse_view(const char *text, zapdisplay_view_t *view)
             return true;
         }
     }
+    // The names of the three layouts these replaced, for hosts written against them.
+    if (strcmp(text, "art") == 0 || strcmp(text, "detail") == 0) {
+        *view = ZAPDISPLAY_VIEW_LABEL;
+        return true;
+    }
+    if (strcmp(text, "meta") == 0) {
+        *view = ZAPDISPLAY_VIEW_SYSTEM;
+        return true;
+    }
     return false;
 }
 
@@ -1088,6 +1229,10 @@ static bool apply_setting_side_effects(zd_setting_t setting)
     if (setting == ZD_SETTING_BRIGHTNESS || setting == ZD_SETTING_DIM_LEVEL) {
         zd_tick_apply_brightness();
         return false;
+    }
+    if (setting == ZD_SETTING_VIEW) {
+        s_pending_state.view = (zapdisplay_view_t)zd_settings_get(setting);
+        return true;
     }
     if (setting == ZD_SETTING_ROTATION) {
         zd_hd458002c40_set_rotation(zd_settings_get(setting));
@@ -1174,6 +1319,10 @@ static void handle_line(const char *line)
     } else if (strcmp(line, "VERBOSE") == 0) {
         s_quiet_mode = false;
         ok();
+    } else if (strcmp(line, "BOOTLOADER") == 0) {
+        ok();
+        vTaskDelay(pdMS_TO_TICKS(100)); // Let the reply reach the host first.
+        zd_usb_restart_to_bootloader();
     } else if (strcmp(line, "CLEAR") == 0) {
         reset_pending_state();
         ok();
@@ -1219,6 +1368,28 @@ static void handle_line(const char *line)
     } else if (strncmp(line, "PLAYERS ", 8) == 0) {
         copy_text_field(s_pending_state.players, sizeof(s_pending_state.players), line + 8);
         ok();
+    } else if (strncmp(line, "PLAYER ", 7) == 0) {
+        copy_text_field(s_pending_state.player, sizeof(s_pending_state.player), line + 7);
+        ok();
+    } else if (strncmp(line, "PLAYED ", 7) == 0) {
+        uint32_t count;
+        if (parse_u32(line + 7, &count)) {
+            s_pending_state.play_count = count;
+            s_pending_state.has_play_count = true;
+            ok();
+        } else {
+            err("bad-value");
+        }
+    } else if (strncmp(line, "TODAY ", 6) == 0) {
+        uint32_t seconds;
+        if (parse_u32(line + 6, &seconds)) {
+            s_today_seconds = seconds;
+            s_today_received_us = esp_timer_get_time();
+            s_pending_state.has_today = true;
+            ok();
+        } else {
+            err("bad-value");
+        }
     } else if (strncmp(line, "VIEW ", 5) == 0) {
         zapdisplay_view_t view;
         if (parse_view(line + 5, &view)) {
@@ -1295,13 +1466,30 @@ static void discard_rest_of_line(void)
     const int64_t deadline_us = esp_timer_get_time() + STREAM_READ_TIMEOUT_US;
 
     while (esp_timer_get_time() < deadline_us) {
-        if (fgets(scratch, sizeof(scratch), stdin) == NULL) {
+        if (zd_usb_gets(scratch, sizeof(scratch)) == NULL) {
             vTaskDelay(pdMS_TO_TICKS(1));
             continue;
         }
         if (strchr(scratch, '\n') != NULL) {
             return;
         }
+    }
+}
+
+// drain_input discards whatever is already in the RX path, without answering
+// any of it.
+//
+// The log and the line protocol share one USB-Serial-JTAG endpoint, so bytes
+// present before the loop starts predate the first command and are not one.
+// Dropping them here rather than letting the continuation timeout expire on
+// them matters because that path answers ERR, and an ERR the host did not ask
+// for desynchronises the session it is about to open.
+static void drain_input(void)
+{
+    char scratch[128];
+
+    while (zd_usb_gets(scratch, sizeof(scratch)) != NULL) {
+        // Discarded: nothing that arrived before the loop is addressed to it.
     }
 }
 
@@ -1314,7 +1502,7 @@ typedef enum {
 
 // read_line assembles exactly one command line.
 //
-// The console returns short reads at its RX buffer boundary, so one fgets is not
+// A read returns whatever has arrived, so one zd_usb_gets is not
 // one line: a command longer than that boundary arrives in pieces. Acting on a
 // piece would truncate the command and answer the remainder with
 // ERR unknown-command, leaving a spare response for the host to trip over. Any
@@ -1324,13 +1512,28 @@ typedef enum {
 // Returns LINE_NONE when nothing is waiting at all, so the caller's READY
 // heartbeat keeps running, but once a partial line has arrived it waits for the
 // rest rather than acting on a fragment.
+//
+// That wait is bounded by LINE_CONTINUATION_TIMEOUT_US rather than the payload
+// timeout. A fragment only ever continues immediately, so a long window buys
+// nothing and costs correctness: bytes in the RX path that are not a command --
+// console residue at boot is the case seen in practice -- would otherwise still
+// be held as a partial when the host sends its first real command, and the two
+// arrive at handle_line glued together. A valid HELLO answered with
+// ERR unknown-command fails host discovery outright, because docs/protocol.md
+// has hosts treat ERR as a terminal response.
 static line_status_t read_line(char *line, size_t size)
 {
     size_t used = 0;
     int64_t deadline_us = 0;
+    unsigned session = zd_usb_host_session();
 
     while (true) {
-        if (fgets(line + used, (int)(size - used), stdin) != NULL) {
+        if (session != zd_usb_host_session()) {
+            // The fragment held so far came from a host that has since gone.
+            session = zd_usb_host_session();
+            used = 0;
+        }
+        if (zd_usb_gets(line + used, size - used) != NULL) {
             used += strlen(line + used);
             if (used > 0 && line[used - 1] == '\n') {
                 return LINE_READY;
@@ -1338,7 +1541,7 @@ static line_status_t read_line(char *line, size_t size)
             if (used >= size - 1) {
                 return LINE_TOO_LONG;
             }
-            deadline_us = esp_timer_get_time() + STREAM_READ_TIMEOUT_US;
+            deadline_us = esp_timer_get_time() + LINE_CONTINUATION_TIMEOUT_US;
             continue;
         }
         if (used == 0) {
@@ -1404,20 +1607,18 @@ void zapdisplay_protocol_run(void)
     // buffers: this all runs on the main task.
     static char line[520];
 
-    // The console VFS translates received CR into LF by default, which silently
-    // rewrites any 0x0D inside a binary payload -- the reason raw transfers
-    // failed their checksum before and everything had to go through base64.
-    // Passing bytes through unmodified makes ASSET_CHUNK_RAW possible; the line
-    // protocol is unaffected because strip_line_endings already tolerates CR.
-    usb_serial_jtag_vfs_set_rx_line_endings(ESP_LINE_ENDINGS_LF);
-
     zd_input_init();
     zd_button_init();
     reset_pending_state();
+    ESP_ERROR_CHECK(zd_usb_ports_init());
+    // After the line endings are set, so nothing is left half-translated, and
+    // before the first read, so boot chatter is never mistaken for a command.
+    drain_input();
     ESP_LOGI(TAG, "Protocol loop started");
+    TickType_t last_tick = xTaskGetTickCount();
 
     while (true) {
-        if (!s_quiet_mode) {
+        if (!s_quiet_mode && zd_usb_host_listening()) {
             send_ready();
         }
 
@@ -1426,8 +1627,14 @@ void zapdisplay_protocol_run(void)
             const line_status_t status = read_line(line, sizeof(line));
 
             if (status == LINE_NONE) {
-                service_tick();
-                vTaskDelay(pdMS_TO_TICKS(20));
+                // The next command ends the wait early, because a host sends a scene as
+                // a couple of dozen commands and waits for each. The tick keeps its
+                // own pace: the button is debounced by counting its samples.
+                if (xTaskGetTickCount() - last_tick >= pdMS_TO_TICKS(TICK_PERIOD_MS)) {
+                    last_tick = xTaskGetTickCount();
+                    service_tick();
+                }
+                zd_usb_wait_readable(TICK_PERIOD_MS);
                 continue;
             }
             if (status == LINE_TOO_LONG) {

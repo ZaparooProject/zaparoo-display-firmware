@@ -30,6 +30,30 @@
 #define ZD_C_ACCENT 0x145F        // #168bff highlight; host-overridable
 #define ZD_C_ERROR 0xFA72         // #ff4f91 failure text; deliberately not red
 
+// The layouts are signs, stickers and old screens rather than interface, so they set
+// their own colours. These are theirs alone; everything else uses the roles above.
+#define ZD_RGB(r, g, b) ((uint16_t)((((r) >> 3) << 11) | (((g) >> 2) << 5) | ((b) >> 3)))
+
+#define ZD_C_WHITE 0xFFFF
+#define ZD_C_LABEL_PAPER ZD_RGB(240, 238, 230)
+#define ZD_C_LABEL_INK ZD_RGB(30, 30, 34)
+#define ZD_C_MARQUEE_BG ZD_RGB(8, 6, 14)
+#define ZD_C_MARQUEE_TOP ZD_RGB(255, 232, 90)
+#define ZD_C_MARQUEE_BOTTOM ZD_RGB(240, 60, 40)
+#define ZD_C_MARQUEE_SHADOW ZD_RGB(120, 20, 40)
+#define ZD_C_SCORE_PLAYER ZD_RGB(240, 70, 60)
+#define ZD_C_SCORE_LABEL ZD_RGB(255, 232, 40)
+#define ZD_C_SCORE_TITLE ZD_RGB(255, 214, 60)
+#define ZD_C_SCORE_SHADOW ZD_RGB(150, 30, 20)
+#define ZD_C_SCORE_FACTS ZD_RGB(170, 190, 230)
+#define ZD_C_HEADLINE ZD_RGB(255, 225, 70)
+#define ZD_C_HEADLINE_SHADOW ZD_RGB(130, 20, 30)
+// Dark to light.
+#define ZD_C_LCD_0 ZD_RGB(15, 56, 15)
+#define ZD_C_LCD_1 ZD_RGB(48, 98, 48)
+#define ZD_C_LCD_2 ZD_RGB(120, 150, 20)
+#define ZD_C_LCD_3 ZD_RGB(155, 188, 15)
+
 // The design system splits surfaces into two registers: a physical one for
 // things you press, and a typographic one for things you only read.
 // Nothing on this panel is pressable -- the device does take input, but from a
@@ -71,10 +95,6 @@
 // panel every pixel spent on chrome is a pixel of artwork lost.
 #define ZD_SAFE_X 16
 #define ZD_SAFE_Y 16
-
-// The detail column never narrows past this, which is what caps how wide a
-// piece of artwork is allowed to grow.
-#define ZD_DETAIL_MIN_W 360
 
 // Text columns and panels sit in from the safe area so a run of text does not
 // start hard against the bezel.
@@ -155,19 +175,6 @@
 // stays dark until a host sets the time and last-played until something has
 // been launched, so enabling them costs nothing when unused.
 #define ZD_IDLE_SCREENS_DEFAULT 0x7
-
-// Idle column rhythm. Each gap is measured from the previous row's cap bottom
-// to the next row's cap top, and the group is then centred in the safe area, so
-// a device that knows less draws fewer rows without the column hanging from the
-// top of the panel. See ui/scenes.c.
-#define ZD_IDLE_GAP_STATUS 22
-#define ZD_IDLE_GAP_SECTION 34
-#define ZD_IDLE_GAP_TITLE 22
-#define ZD_IDLE_GAP_ROW 14
-
-// Narrowest the idle column is allowed to get. A device showing only a clock
-// and a status word would otherwise draw a rule barely wider than the word.
-#define ZD_IDLE_COLUMN_MIN_W 280
 
 // Brightness ramps. Long enough to read as deliberate, short enough that waking
 // the panel does not feel sluggish.

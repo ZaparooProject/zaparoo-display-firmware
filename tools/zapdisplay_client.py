@@ -12,6 +12,7 @@ import re
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
 
 import serial
 
@@ -53,7 +54,9 @@ _HELLO_OK = "OK zapdisplay/1"
 # mistaken for a response.
 _UNSOLICITED_PREFIXES = ("READY ", "EVENT ")
 
-VIEWS = ("art", "detail", "meta")
+VIEWS = ("label", "scoreboard", "system", "marquee", "handheld")
+# Names of the layouts these replaced, which every firmware still accepts.
+LEGACY_VIEWS = ("art", "detail", "meta")
 SCENES = ("idle", "launching", "playing", "error")
 INPUT_SOURCES = ("button", "encoder", "touch")
 INPUT_ACTIONS = ("down", "up", "click", "double", "long", "delta", "tap")
@@ -92,12 +95,27 @@ class DiscoveryResult:
     info: str
 
 
+# The second port of a display leads to its NFC reader rather than to this
+# protocol, so it must not be sent a handshake. See docs/protocol.md.
+READER_PORT_INTERFACE = "Zaparoo Reader Port"
+SYS_TTY = Path("/sys/class/tty")
+
+
+def usb_interface_name(port: str) -> str:
+    """Return the USB interface name behind a serial port, or an empty string."""
+
+    try:
+        return (SYS_TTY / Path(port).name / "device" / "interface").read_text().strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+
+
 def find_candidate_ports() -> list[str]:
     """Return deterministic serial candidates, preferring USB CDC ACM ports."""
 
     acm = sorted(glob.glob("/dev/ttyACM*"))
     usb = sorted(glob.glob("/dev/ttyUSB*"))
-    return acm + [port for port in usb if port not in acm]
+    return [port for port in acm + usb if usb_interface_name(port) != READER_PORT_INTERFACE]
 
 
 def _is_control_char(char: str) -> bool:
@@ -271,8 +289,23 @@ class ZapDisplayClient:
     def set_players(self, text: str) -> None:
         self.command(f"PLAYERS {sanitize_field(text, name='players', max_length=15)}", expect="OK")
 
+    def set_player(self, name: str) -> None:
+        self.command("PLAYER " + sanitize_field(name, name="player", max_length=23), expect="OK")
+
+    def set_play_count(self, count: int) -> None:
+        self.command(f"PLAYED {count}", expect="OK")
+
+    def set_today(self, seconds: int) -> None:
+        self.command(f"TODAY {seconds}", expect="OK")
+
+    def add_recent(self, asset_id: str, data: bytes, width: int, height: int) -> None:
+        """Send a cover for the attract screen only. The newest goes last."""
+
+        self.upload_rgb565_cover(asset_id, data, width, height)
+        self.command(f"ASSET_USE recent {asset_id} {width} {height} rgb565", expect="OK")
+
     def set_view(self, view: str) -> None:
-        if view not in VIEWS:
+        if view not in VIEWS and view not in LEGACY_VIEWS:
             raise ValueError(f"bad view: {view}")
         self.command(f"VIEW {view}", expect="OK")
 
@@ -392,10 +425,18 @@ class ZapDisplayClient:
             raise ValueError(f"cover must fit within {COVER_MAX_WIDTH}x{COVER_MAX_HEIGHT}")
         if len(data) != width * height * 2:
             raise ValueError(f"cover must be exactly {width * height * 2} bytes for {width}x{height}")
+        self._upload(asset_id, "image/rgb565", data)
 
+    def upload_jpeg_cover(self, asset_id: str, data: bytes) -> None:
+        """Send a baseline JPEG, which the device unpacks. Needs the assets-jpeg feature."""
+        if not data or len(data) > COVER_MAX_WIDTH * COVER_MAX_HEIGHT * 2:
+            raise ValueError("bad JPEG size")
+        self._upload(validate_asset_id(asset_id), "image/jpeg", data)
+
+    def _upload(self, asset_id: str, mime: str, data: bytes) -> None:
         crc = binascii.crc32(data) & 0xFFFFFFFF
         self.command(
-            f"ASSET_BEGIN {asset_id} image/rgb565 {len(data)} {crc:08x}",
+            f"ASSET_BEGIN {asset_id} {mime} {len(data)} {crc:08x}",
             expect="OK ASSET_BEGIN",
         )
 

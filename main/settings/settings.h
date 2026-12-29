@@ -32,6 +32,7 @@ typedef enum {
     ZD_SETTING_VIEW,
     ZD_SETTING_IDLE_SCREENS,
     ZD_SETTING_ROTATION,
+    ZD_SETTING_VIEWS,
     ZD_SETTING_COUNT,
 } zd_setting_t;
 

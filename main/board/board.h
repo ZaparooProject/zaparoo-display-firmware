@@ -30,11 +30,20 @@ typedef struct {
     gpio_num_t data[16];
 } zd_board_rgb565_pins_t;
 
+// The header's UART pins, free because this firmware's console is on USB. An NFC
+// reader wired here is reached through the second USB port; see
+// usb/reader_bridge.h. Named from the board's side: tx goes to the reader's RX.
+typedef struct {
+    gpio_num_t tx;
+    gpio_num_t rx;
+} zd_board_uart_pins_t;
+
 typedef struct {
     gpio_num_t backlight;
     bool backlight_active_high;
     zd_board_spi_pins_t spi;
     zd_board_rgb565_pins_t rgb;
+    zd_board_uart_pins_t reader;
 } zd_board_profile_t;
 
 const zd_board_profile_t *zd_board_get_profile(void);

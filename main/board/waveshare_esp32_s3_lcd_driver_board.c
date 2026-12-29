@@ -71,6 +71,10 @@ static const zd_board_profile_t BOARD_PROFILE = {
             GPIO_NUM_17, // R5 -> RGB565 R4
         },
     },
+    .reader = {
+        .tx = GPIO_NUM_43,
+        .rx = GPIO_NUM_44,
+    },
 };
 // clang-format on
 

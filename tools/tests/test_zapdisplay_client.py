@@ -18,6 +18,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import zapdisplay_client
 from zapdisplay_client import (
     COVER_MAX_HEIGHT,
     COVER_MAX_WIDTH,
@@ -412,7 +413,7 @@ def test_metadata_and_view_commands_are_framed(client: ZapDisplayClient) -> None
     client.set_developer("Nintendo EAD")
     client.set_genre("Platformer")
     client.set_players("1")
-    client.set_view("meta")
+    client.set_view("system")
     client.set_elapsed(4980)
     client.set_elapsed(None)
     client.set_time(1_700_000_000, 36000)
@@ -422,7 +423,7 @@ def test_metadata_and_view_commands_are_framed(client: ZapDisplayClient) -> None
         "DEVELOPER Nintendo EAD",
         "GENRE Platformer",
         "PLAYERS 1",
-        "VIEW meta",
+        "VIEW system",
         "ELAPSED 4980",
         "ELAPSED",
         "TIME 1700000000 36000",
@@ -473,3 +474,39 @@ def test_settings_listing_terminates_on_ok(client: ZapDisplayClient) -> None:
 def test_state_is_parsed_into_fields(client: ZapDisplayClient) -> None:
     assert client.state()["view"] == "detail"
     assert client.state()["panel"] == "full"
+
+
+def test_reader_port_is_not_a_display_candidate(tmp_path, monkeypatch):
+    # Both ports belong to one USB device. A handshake sent to the second would
+    # go straight into whatever NFC reader is wired to the board.
+    names = {"ttyACM0": "Zaparoo Display\n", "ttyACM1": "Zaparoo Reader Port\n", "ttyACM2": None}
+    for name, interface in names.items():
+        device = tmp_path.joinpath(name, "device")
+        device.mkdir(parents=True)
+        if interface is not None:
+            device.joinpath("interface").write_text(interface)
+    monkeypatch.setattr(zapdisplay_client, "SYS_TTY", tmp_path)
+    monkeypatch.setattr(
+        zapdisplay_client.glob,
+        "glob",
+        lambda pattern: [f"/dev/{name}" for name in reversed(names)] if "ACM" in pattern else [],
+    )
+
+    assert zapdisplay_client.find_candidate_ports() == ["/dev/ttyACM0", "/dev/ttyACM2"]
+
+
+def test_jpeg_cover_is_sent_as_is(client: ZapDisplayClient) -> None:
+    data = b"\xff\xd8 not really a picture \xff\xd9"
+    client.upload_jpeg_cover("cover-1", data)
+    assert client.serial.commands[0] == f"ASSET_BEGIN cover-1 image/jpeg {len(data)} {binascii.crc32(data):08x}"
+    assert client.serial.commands[-1] == "ASSET_END cover-1"
+
+    with pytest.raises(ValueError):
+        client.upload_jpeg_cover("cover-1", b"")
+
+
+def test_the_earlier_view_names_still_work(client: ZapDisplayClient) -> None:
+    client.set_view("meta")
+    assert client.serial.commands == ["VIEW meta"]
+    with pytest.raises(ValueError):
+        client.set_view("nonsense")
